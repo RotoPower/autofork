@@ -1,0 +1,34 @@
+[project]
+name = "autofork"
+version = "0.1.0"
+description = "AutoFork — Automatic Front Fork Iteration Bench (analysis & recommendation)"
+authors = [{ name = "RotoPower" }]
+readme = "README.md"
+requires-python = ">=3.12,<3.14"
+dependencies = [
+    "pyside6 (>=6.8.2.1,<7.0.0)",
+    "numpy (>=2.2.3,<3.0.0)",
+    "pandas (>=2.2.3,<3.0.0)",
+    "scikit-learn (>=1.6.1,<2.0.0)",
+    "scipy (>=1.15.2,<2.0.0)",
+    "joblib (>=1.4,<2.0)",
+    "matplotlib (>=3.9,<4.0)",
+    "openpyxl (>=3.1,<4.0)",
+]
+
+[project.scripts]
+autofork = "autofork.__main__:main"
+
+[tool.poetry]
+packages = [{ include = "autofork" }]
+
+[tool.poetry.group.dev.dependencies]
+pytest = "^8.3"
+pytest-qt = "^4.4"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[build-system]
+requires = ["poetry-core>=2.0.0"]
+build-backend = "poetry.core.masonry.api"
