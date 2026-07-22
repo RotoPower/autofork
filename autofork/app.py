@@ -9,10 +9,15 @@ from autofork.ui.main_window import MainWindow
 from autofork.ui.theme import build_qss
 
 
+def default_run_root() -> Path:
+    """Return the repository-local directory for generated run artifacts."""
+    project_root = Path(__file__).resolve().parent.parent
+    return project_root / "runs"
+
+
 def run() -> int:
     app = QApplication([])
     app.setStyleSheet(build_qss())
-    run_root = Path.home() / "AutoFork" / "runs"
-    window = MainWindow(run_root)
+    window = MainWindow(default_run_root())
     window.show()
     return app.exec()

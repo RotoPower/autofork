@@ -119,8 +119,8 @@ Recommendation:                    # F4
 
 ### File-based persistence — `data/run_store.py`
 
-Runs are stored under a user app-data folder (e.g. `~/AutoFork/runs/`). Each **Generate
-Matrix** creates one run folder:
+Runs are stored under the repository-local `<repo>/runs/` directory (ignored by Git).
+Each **Generate Matrix** creates one run folder:
 
 ```
 runs/

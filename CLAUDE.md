@@ -80,7 +80,7 @@ Swapping either must NOT touch the sweep/matrix/worker/UI code.
   thread** (an `IterationWorker` `QObject` on a `QThread`, invoked via queued signals).
 - **NFR-2:** `generate_strain()` is seeded (numpy `Generator`); same envelope + target + seed
   reproduces the matrix, model, and recommendation. Seed recorded per run.
-- **NFR-3:** each run is one folder under `~/AutoFork/runs/<run_id>/` — `matrix.csv`,
+- **NFR-3:** each run is one folder under `<repo>/runs/<run_id>/` — `matrix.csv`,
   `model.joblib`, `metrics.json`, `diagnostics.png`, `run_meta.json`.
 - **NFR-4:** invalid envelope/target reported with the offending field; the app never trains
   or predicts on broken input. `EnvelopeError.field` / `TargetError.field` carry the culprit.
