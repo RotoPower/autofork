@@ -4,55 +4,122 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Status
 
-Greenfield. Only `PRD.md` exists — no source code, no `pyproject.toml`, no git yet. When starting implementation, scaffold a Poetry project (Python 3.12) per the stack below before writing app code.
+F1–F4 core implemented (branch merged 2026-07-22). PySide6 native-Qt app with a
+pure-Python science core, off-thread worker, and file-based per-run persistence.
+42 tests pass. See `docs/superpowers/specs/2026-07-22-autofork-design.md` (design)
+and `docs/superpowers/plans/2026-07-22-autofork-f1-f4-core.md` (implementation plan).
 
 ## What AutoFork Is
 
-Desktop **analysis and recommendation** app (PySide6) for a front-fork durability test bench. It is the **data side** of the loop only:
+Desktop **analysis and recommendation** app (PySide6) for a front-fork durability
+test bench. It implements the PRD v2.0 **in-app training** flow — the app generates
+its own training data and trains a model per run:
 
-1. Engineer enters a 10-point target strain vector (SG01–SG10, microstrain) from road data — *FR-1*
-2. Plans an angle × load sweep matrix (min/max/increment each) — *FR-2*
-3. Machine (outside this app) runs the sweep, logs strain per node
-4. Engineer **imports** the result file (CSV/Excel); app validates + logs — *FR-3, FR-4*
-5. App recommends the (angle, load) whose measured strain vector is closest to target — *FR-5*
+1. **F1** — engineer enters the angle & load envelope (min/max/increment) — the sweep
+   grid and the achievable settings the recommendation must respect.
+2. **F2** — engineer enters the 10-point target strain vector (SG1–SG10, microstrain).
+3. **F3** — three explicit buttons, each off the GUI thread:
+   - **Generate Matrix** — sweep the angle × load grid; per node populate SG1–SG10 via
+     `generate_strain()` (currently a random stub); assemble the matrix table.
+   - **Train** — fit a regressor on the matrix (X = SG1–SG10, y = angle, load); produce
+     metrics + diagnostic charts + a saved model artifact.
+   - **Predict** — feed the F2 target vector to the trained model → optimum (angle, load).
+4. **F4** — recommendation with envelope check / snap-to-increment + fit metrics.
 
-The recommendation is the minimum error-norm match across SG01–SG10, optionally interpolated between grid nodes via scikit-learn.
+> ⚠️ Strain is a **random stub** (no physical meaning) until real bench data replaces it
+> (PRD M5). All metrics and recommendations are labeled **PLACEHOLDER** accordingly.
+> This supersedes the earlier "import result files → closest-match" design.
 
 ## Scope Boundaries (hard constraints — do not cross)
 
-These are explicit project decisions (2026-07-16), not oversights:
+Explicit project decisions (2026-07-16), not oversights:
 
-- **NO hardware communication.** No `pymodbus`, `pyserial`, PLC register I/O, actuator commands, or live sensor readouts. The app only consumes exported data files. No real-time monitoring, no in-app machine start/stop. See `.claude/.../memory/autofork-no-hardware-comm.md`.
-- **NO calibration features.** No angle/load calibration studio, sample registration, regression fitting, or zero/span adjustment. Raw→engineering-unit conversion is owned by the PLC/conditioner hardware. See `memory/autofork-no-calibration-feature.md`.
+- **NO hardware communication.** No `pymodbus`, `pyserial`, PLC register I/O, actuator
+  commands, or live sensor readouts. No real-time monitoring, no in-app machine start/stop.
+  See `memory/autofork-no-hardware-comm.md`.
+- **NO calibration features.** No angle/load calibration studio, sample registration,
+  regression fitting, or zero/span adjustment. Raw→engineering-unit conversion is owned by
+  the PLC/conditioner hardware. See `memory/autofork-no-calibration-feature.md`.
+- **NO auth screens, NO 3D visualization** in the current build (3D deferred to PRD M6).
 
-The machine/PLC owns all control, data acquisition, safety, and sensor scaling. AutoFork ⇄ machine interface is a **file** (schema TBD — see PRD R2, blocks milestone M2).
-
-## Architecture (planned, per PRD §6)
+## Architecture (as built)
 
 ```
-PySide6 GUI ── Target Input/Log ─ Sweep Planner ─ Recommendation Engine
-     │                                                 (scikit-learn/scipy)
-Data Layer (pandas/numpy: import, validation, persistence, logging)
-     │  file import/export (CSV/Excel)
-Iteration result files exported by the bench (machine-side)
+autofork/
+├── core/            # SCIENCE — pure Python, NO Qt imports (unit-testable)
+│   ├── envelope.py      # F1: validation, grid enumeration, snap-to-increment
+│   ├── strain.py        # F3.2: generate_strain() stub — SEAM #1 + target validation
+│   ├── matrix.py        # F3.1/3.3: sweep grid → DataFrame (index,angle,load,SG1..SG10)
+│   ├── model.py         # F3.4: Regressor protocol + SklearnPlaceholder — SEAM #2
+│   ├── recommend.py     # F3.5/F4: predict, snap, envelope check
+│   └── diagnostics.py   # F4.2: metrics (R²/MAE/RMSE) + plot data
+├── data/
+│   └── run_store.py     # F3.6/NFR-3: per-run folder persistence
+├── workers/
+│   └── iteration_worker.py  # NFR-1: QThread worker, orchestrates core, emits signals
+├── ui/
+│   ├── theme.py         # DESIGN.md tokens → global QSS + matplotlib rc
+│   ├── widgets/         # MetricCard, TrainingCharts (matplotlib FigureCanvasQTAgg)
+│   └── main_window.py   # F1–F4 layout + worker wiring
+├── app.py               # QApplication bootstrap
+└── __main__.py          # entry point (poetry run autofork)
 ```
 
-Key design rules from NFRs:
-- **NFR-1:** file import, validation, ML fitting, and 3D rendering run **off the GUI thread** (large datasets must not block UI).
-- **NFR-2/3:** persist imported datasets + recommendations; every recommendation traceable to source file + target vector + params; re-opening a campaign reproduces results.
-- **NFR-4:** malformed rows reported with line numbers, **never silently dropped**.
+### Two swappable seams (keep isolated — ML-1, ML-2)
+
+- **`core/strain.generate_strain(angle, load, target, rng)`** — random stub now; real bench
+  measurements later (M5). Locked signature; only its body changes on swap.
+- **`core/model.Regressor`** (fit/predict protocol) — `SklearnPlaceholder` (StandardScaler →
+  MLPRegressor) now; Hybrid MLP+CNN (PyTorch) later (M6).
+
+Swapping either must NOT touch the sweep/matrix/worker/UI code.
+
+### Key design rules (NFRs)
+
+- **NFR-1:** matrix sweep, `generate_strain()`, training, and prediction run **off the GUI
+  thread** (an `IterationWorker` `QObject` on a `QThread`, invoked via queued signals).
+- **NFR-2:** `generate_strain()` is seeded (numpy `Generator`); same envelope + target + seed
+  reproduces the matrix, model, and recommendation. Seed recorded per run.
+- **NFR-3:** each run is one folder under `~/AutoFork/runs/<run_id>/` — `matrix.csv`,
+  `model.joblib`, `metrics.json`, `diagnostics.png`, `run_meta.json`.
+- **NFR-4:** invalid envelope/target reported with the offending field; the app never trains
+  or predicts on broken input. `EnvelopeError.field` / `TargetError.field` carry the culprit.
 
 ## Stack (Poetry, Python 3.12)
 
 | Layer | Packages |
 |---|---|
-| GUI | `pyside6`, `pyside6-webengine` |
+| GUI | `pyside6` (native Qt Widgets, no WebEngine) |
 | Numerics | `numpy`, `pandas`, `scipy` |
-| ML | `scikit-learn` |
-| 3D (planned) | `pyvista`+`pyvistaqt` for fork strain map; `pyqtgraph`+`pyopengl` for angle×load response surface |
+| ML (current) | `scikit-learn`, `joblib` |
+| Charts | `matplotlib` (FigureCanvasQTAgg) |
+| Export | `openpyxl` (Excel) |
+| Dev | `pytest`, `pytest-qt` |
 
-Commands once scaffolded: `poetry install`, `poetry run <app>`, `poetry run pytest`, single test `poetry run pytest path::test_name`.
+Deferred (PRD M6): `torch` (Hybrid MLP+CNN); `pyqtgraph`/`pyopengl`/`pyvista` (3D).
+Fonts: Inter / JetBrains Mono (free fallbacks for DESIGN.md's Geist / Geist Mono).
+
+### Commands
+
+Poetry is invoked via `python -m poetry` in this environment (the on-PATH `poetry.exe`
+points at a removed Python 3.11; Poetry 2.4.1 is installed under Python 3.12).
+
+- `python -m poetry install` — install deps
+- `python -m poetry run autofork` — launch the app
+- `python -m poetry run pytest` — run tests (single: `... pytest tests/test_x.py::test_name`)
+
+### Testing note (Windows / PySide6 + pandas)
+
+`conftest.py` pre-imports `six.moves`, `dateutil.rrule`, `pandas`, and the matplotlib Qt
+backend **before** PySide6's shiboken signature hook activates. Without this ordering,
+collection crashes with `'_SixMetaPathImporter' object has no attribute '_path'`. Do not
+remove or reorder those imports.
 
 ## Data Model Reference
 
-Iteration result row (FR-3.1): `index, set_angle, set_load, SG1…SG10`. Log adds `status` (`Valid`, `Flagged: noise`). Prior ML work used Gaussian-Copula synthetic data over channels: `load_angle, target_load, pipe_r/l_front/rear_max, bridge_r/l_front/rear_max`.
+- **Matrix row** (F3.3): `index, angle, load, SG1…SG10` (pandas DataFrame; `MATRIX_COLUMNS`
+  in `core/matrix.py`).
+- **`run_meta.json`**: `run_id, created_at, envelope, target, seed, matrix_rows, model_tier,
+  trained, metrics, recommendation`.
+- **Recommendation**: `angle, load` (snapped), `raw_angle, raw_load` (pre-snap), `in_envelope`.
+- Envelope snap tie-break: on an exact tie between two increments, snap **down** (toward min).
