@@ -1,4 +1,6 @@
-from autofork.ui.theme import COLORS, build_qss, matplotlib_rc
+from matplotlib import font_manager
+
+from autofork.ui.theme import COLORS, FONT_MONO, FONT_UI, build_qss, matplotlib_rc
 
 
 def test_signal_blue_present():
@@ -16,3 +18,8 @@ def test_matplotlib_rc_has_face_and_font():
     rc = matplotlib_rc()
     assert "axes.edgecolor" in rc
     assert "font.family" in rc
+
+
+def test_theme_fonts_are_installed():
+    assert font_manager.findfont(FONT_UI, fallback_to_default=False)
+    assert font_manager.findfont(FONT_MONO, fallback_to_default=False)

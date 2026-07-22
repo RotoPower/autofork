@@ -1,6 +1,8 @@
 """Design-token module → global QSS + matplotlib rcParams (from DESIGN.md)."""
 from __future__ import annotations
 
+from matplotlib import font_manager
+
 COLORS = {
     "deep_slate": "#0F172A",
     "instrument_gray": "#64748B",
@@ -16,8 +18,19 @@ COLORS = {
 RADIUS = {"sm": 6, "md": 10, "lg": 14, "full": 9999}
 SPACING = {"xs": 4, "sm": 8, "md": 16, "lg": 24, "xl": 32}
 
-FONT_UI = "Inter"      # Geist fallback; ship Geist later
-FONT_MONO = "JetBrains Mono"
+def _first_installed_font(*families: str) -> str:
+    """Return the first font family available to matplotlib."""
+    for family in families:
+        try:
+            font_manager.findfont(family, fallback_to_default=False)
+        except ValueError:
+            continue
+        return family
+    raise RuntimeError(f"none of these font families are available: {families!r}")
+
+
+FONT_UI = _first_installed_font("Inter", "Segoe UI", "DejaVu Sans")
+FONT_MONO = _first_installed_font("JetBrains Mono", "Consolas", "DejaVu Sans Mono")
 
 
 def build_qss() -> str:
