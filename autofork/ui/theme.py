@@ -1,0 +1,97 @@
+"""Design-token module → global QSS + matplotlib rcParams (from DESIGN.md)."""
+from __future__ import annotations
+
+COLORS = {
+    "deep_slate": "#0F172A",
+    "instrument_gray": "#64748B",
+    "signal_blue": "#2563EB",
+    "cool_fog": "#F4F5F7",
+    "surface": "#FFFFFF",
+    "ink": "#0B1220",
+    "hairline": "#E5E7EB",
+    "live_teal": "#14B8A6",
+    "success": "#16A34A",
+}
+
+RADIUS = {"sm": 6, "md": 10, "lg": 14, "full": 9999}
+SPACING = {"xs": 4, "sm": 8, "md": 16, "lg": 24, "xl": 32}
+
+FONT_UI = "Inter"      # Geist fallback; ship Geist later
+FONT_MONO = "JetBrains Mono"
+
+
+def build_qss() -> str:
+    c = COLORS
+    return f"""
+    QWidget {{
+        background: {c['cool_fog']};
+        color: {c['deep_slate']};
+        font-family: "{FONT_UI}";
+        font-size: 14px;
+    }}
+    QFrame#Panel {{
+        background: {c['surface']};
+        border: 1px solid {c['hairline']};
+        border-radius: {RADIUS['lg']}px;
+    }}
+    QLabel#Eyebrow {{
+        color: {c['instrument_gray']};
+        font-family: "{FONT_MONO}";
+        font-size: 11px;
+        letter-spacing: 1px;
+    }}
+    QLabel#Metric {{
+        color: {c['deep_slate']};
+        font-size: 32px;
+        font-weight: 700;
+    }}
+    QPushButton {{
+        background: {c['surface']};
+        border: 1px solid {c['hairline']};
+        border-radius: {RADIUS['md']}px;
+        padding: 8px 16px;
+    }}
+    QPushButton#Primary {{
+        background: {c['signal_blue']};
+        color: {c['surface']};
+        border: none;
+    }}
+    QPushButton#Primary:disabled {{
+        background: {c['hairline']};
+        color: {c['instrument_gray']};
+    }}
+    QPushButton:focus {{
+        border: 2px solid {c['signal_blue']};
+    }}
+    QLineEdit {{
+        background: {c['surface']};
+        border: 1px solid {c['hairline']};
+        border-radius: {RADIUS['sm']}px;
+        padding: 6px 8px;
+    }}
+    QLineEdit:focus {{
+        border: 2px solid {c['signal_blue']};
+    }}
+    QTableView {{
+        background: {c['surface']};
+        border: 1px solid {c['hairline']};
+        gridline-color: {c['hairline']};
+    }}
+    """
+
+
+def matplotlib_rc() -> dict:
+    c = COLORS
+    return {
+        "figure.facecolor": c["surface"],
+        "axes.facecolor": c["surface"],
+        "axes.edgecolor": c["hairline"],
+        "axes.labelcolor": c["deep_slate"],
+        "axes.titlecolor": c["deep_slate"],
+        "xtick.color": c["instrument_gray"],
+        "ytick.color": c["instrument_gray"],
+        "grid.color": c["hairline"],
+        "text.color": c["deep_slate"],
+        "font.family": FONT_UI,
+        "font.size": 9,
+    }
