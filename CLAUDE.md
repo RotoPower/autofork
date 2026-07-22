@@ -110,10 +110,12 @@ points at a removed Python 3.11; Poetry 2.4.1 is installed under Python 3.12).
 
 ### Testing note (Windows / PySide6 + pandas)
 
-`conftest.py` pre-imports `six.moves`, `dateutil.rrule`, `pandas`, and the matplotlib Qt
-backend **before** PySide6's shiboken signature hook activates. Without this ordering,
-collection crashes with `'_SixMetaPathImporter' object has no attribute '_path'`. Do not
-remove or reorder those imports.
+`autofork/import_bootstrap.py` preloads `six.moves`, `dateutil`, pandas, and matplotlib
+**before** PySide6's shiboken signature hook activates. Both the production app bootstrap
+and `conftest.py` use it; `conftest.py` then loads the matplotlib Qt backend. Without this
+ordering, runtime startup and test collection crash with `'_SixMetaPathImporter' object has
+no attribute '_path'`. Keep the bootstrap idempotent and do not move PySide6 imports ahead
+of it.
 
 ## Data Model Reference
 

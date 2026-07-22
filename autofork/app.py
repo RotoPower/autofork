@@ -3,10 +3,14 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtWidgets import QApplication
+from autofork.import_bootstrap import preload_science_dependencies
 
-from autofork.ui.main_window import MainWindow
-from autofork.ui.theme import build_qss
+preload_science_dependencies()
+
+from PySide6.QtWidgets import QApplication  # noqa: E402
+
+from autofork.ui.main_window import MainWindow  # noqa: E402
+from autofork.ui.theme import build_qss  # noqa: E402
 
 
 def default_run_root() -> Path:
