@@ -90,7 +90,46 @@ def build_qss() -> str:
         border: 1px solid {c['hairline']};
         gridline-color: {c['hairline']};
     }}
+    QFrame#Hero {{
+        background: {c['deep_slate']};
+        border-radius: {RADIUS['lg']}px;
+        border: none;
+    }}
+    QLabel#HeroEyebrow {{
+        color: #94A3B8;
+        font-family: "{FONT_MONO}";
+        font-size: 11px;
+        letter-spacing: 1px;
+    }}
+    QLabel#HeroCaption {{
+        color: #CBD5E1;
+        font-weight: 600;
+        font-size: 13px;
+    }}
+    QLabel#HeroMetric {{
+        color: {c['surface']};
+        font-size: 34px;
+        font-weight: 700;
+    }}
+    QLabel#HeroUnit {{
+        color: #64748B;
+        font-size: 15px;
+        font-weight: 500;
+    }}
+    QLabel#StatusSaved {{
+        color: {c['success']};
+        font-weight: 600;
+    }}
     """
+
+
+# Step badge visual states — applied via setStyleSheet directly on the QLabel
+# instance since state changes at runtime (not expressible as static QSS).
+BADGE_STATES = {
+    "idle": f"background:{COLORS['hairline']}; color:{COLORS['instrument_gray']}; border-radius:13px; font-weight:600;",
+    "active": f"background:{COLORS['signal_blue']}; color:{COLORS['surface']}; border-radius:13px; font-weight:600;",
+    "done": f"background:{COLORS['signal_blue']}; color:{COLORS['surface']}; border-radius:13px; font-weight:600;",
+}
 
 
 def matplotlib_rc() -> dict:
