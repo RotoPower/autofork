@@ -38,7 +38,7 @@ def split_matrix(df: pd.DataFrame, test_size: float = 0.2, seed: int = 0):
 class SklearnPlaceholder:
     """Multi-output placeholder regressor: StandardScaler -> MLPRegressor."""
 
-    def __init__(self, seed: int = 0) -> None:
+    def __init__(self, seed: int = 0, **_) -> None:
         self.tier = MODEL_TIER
         self.model_type = MODEL_TYPE
         self._pipe = Pipeline(
@@ -68,3 +68,20 @@ class SklearnPlaceholder:
     @classmethod
     def load(cls, folder) -> "SklearnPlaceholder":
         return joblib.load(Path(folder) / "model.joblib")
+
+
+from autofork.core.model_hybrid import HYBRID_TIER, HybridMLPCNN  # noqa: E402
+
+MODEL_TIERS = {
+    MODEL_TIER: SklearnPlaceholder,       # "sklearn-placeholder"
+    HYBRID_TIER: HybridMLPCNN,            # "hybrid-mlp-cnn"
+}
+
+
+def make_regressor(tier: str, seed: int, **hyperparams) -> Regressor:
+    """Instantiate the regressor for `tier`. Unknown tier raises ValueError."""
+    try:
+        cls = MODEL_TIERS[tier]
+    except KeyError:
+        raise ValueError(f"unknown model tier: {tier!r}")
+    return cls(seed=seed, **hyperparams)
