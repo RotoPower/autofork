@@ -7,7 +7,16 @@ from autofork.data.run_store import RunStore
 
 
 class DummyModel:
-    """Module-level so joblib/pickle can serialize it (locals cannot be pickled)."""
+    """Module-level; save writes a sentinel joblib file (delegation target)."""
+
+    def save(self, folder):
+        (folder / "model.joblib").write_bytes(b"MODEL")
+
+
+class DummyTorchModel:
+    def save(self, folder):
+        (folder / "model.pt").write_bytes(b"PT")
+        (folder / "model_arch.json").write_text("{}")
 
 
 def matrix():
@@ -46,6 +55,18 @@ def test_save_training_updates_meta_and_artifacts(tmp_path):
     meta = json.loads((folder / "run_meta.json").read_text())
     assert meta["trained"] is True
     assert meta["metrics"]["r2_test"] == 0.9
+
+
+def test_save_training_delegates_to_model_save(tmp_path):
+    store = RunStore(tmp_path)
+    store.create_run("runT", {"angle": [30, 40, 10], "load": [0, 20, 20]},
+                    [100.0] * 10, 1, matrix())
+    store.save_training("runT", DummyTorchModel(),
+                        {"r2_test": 0.5, "model_tier": "hybrid-mlp-cnn"}, b"PNG")
+    folder = tmp_path / "runT"
+    assert (folder / "model.pt").exists()
+    assert (folder / "model_arch.json").exists()
+    assert (folder / "diagnostics.png").read_bytes() == b"PNG"
 
 
 def test_save_recommendation_updates_meta(tmp_path):
