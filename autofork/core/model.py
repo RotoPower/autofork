@@ -5,8 +5,10 @@ F3 code is untouched by the swap (ML-1).
 """
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Protocol, runtime_checkable
 
+import joblib
 import numpy as np
 import pandas as pd
 from sklearn.model_selection import train_test_split
@@ -36,7 +38,7 @@ def split_matrix(df: pd.DataFrame, test_size: float = 0.2, seed: int = 0):
 class SklearnPlaceholder:
     """Multi-output placeholder regressor: StandardScaler -> MLPRegressor."""
 
-    def __init__(self, seed: int = 0) -> None:
+    def __init__(self, seed: int = 0, **_) -> None:
         self.tier = MODEL_TIER
         self.model_type = MODEL_TYPE
         self._pipe = Pipeline(
@@ -59,3 +61,27 @@ class SklearnPlaceholder:
     def predict(self, X) -> np.ndarray:
         pred = self._pipe.predict(np.asarray(X, dtype=float))
         return np.atleast_2d(pred)
+
+    def save(self, folder) -> None:
+        joblib.dump(self, Path(folder) / "model.joblib")
+
+    @classmethod
+    def load(cls, folder) -> "SklearnPlaceholder":
+        return joblib.load(Path(folder) / "model.joblib")
+
+
+from autofork.core.model_hybrid import HYBRID_TIER, HybridMLPCNN  # noqa: E402
+
+MODEL_TIERS = {
+    MODEL_TIER: SklearnPlaceholder,       # "sklearn-placeholder"
+    HYBRID_TIER: HybridMLPCNN,            # "hybrid-mlp-cnn"
+}
+
+
+def make_regressor(tier: str, seed: int, **hyperparams) -> Regressor:
+    """Instantiate the regressor for `tier`. Unknown tier raises ValueError."""
+    try:
+        cls = MODEL_TIERS[tier]
+    except KeyError:
+        raise ValueError(f"unknown model tier: {tier!r}")
+    return cls(seed=seed, **hyperparams)

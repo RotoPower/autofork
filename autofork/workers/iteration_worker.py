@@ -11,7 +11,7 @@ from PySide6.QtCore import QObject, Signal, Slot
 from autofork.core.diagnostics import compute_diagnostics
 from autofork.core.envelope import Envelope, EnvelopeError
 from autofork.core.matrix import build_matrix
-from autofork.core.model import MODEL_TIER, SklearnPlaceholder, split_matrix
+from autofork.core.model import make_regressor, split_matrix
 from autofork.core.recommend import recommend
 from autofork.core.strain import TargetError
 
@@ -48,8 +48,8 @@ class IterationWorker(QObject):
         except Exception as exc:  # noqa: BLE001 - report, never crash the UI
             self.failed.emit(str(exc), "")
 
-    @Slot(int)
-    def train(self, seed: int) -> None:
+    @Slot(str, int, object)
+    def train(self, tier: str, seed: int, hyperparams: dict) -> None:
         try:
             if self._matrix is None:
                 self.failed.emit("Generate the matrix before training.", "matrix")
@@ -57,12 +57,12 @@ class IterationWorker(QObject):
             self.progress.emit(20, "Splitting matrix…")
             X_train, X_test, y_train, y_test = split_matrix(self._matrix, seed=seed)
             self.progress.emit(40, "Training model…")
-            model = SklearnPlaceholder(seed=seed)
+            model = make_regressor(tier, seed=seed, **hyperparams)
             model.fit(X_train, y_train)
             self.progress.emit(80, "Computing diagnostics…")
             diagnostics = compute_diagnostics(model, X_train, X_test, y_train, y_test)
             metrics = dict(diagnostics.metrics)
-            metrics["model_tier"] = MODEL_TIER
+            metrics["model_tier"] = tier
             metrics["note"] = "PLACEHOLDER — strain stubbed, metrics have no physical meaning"
             self._model = model
             self._diagnostics = diagnostics

@@ -5,7 +5,6 @@ import json
 from dataclasses import asdict
 from pathlib import Path
 
-import joblib
 import pandas as pd
 
 
@@ -66,7 +65,7 @@ class RunStore:
         diagnostics_png_bytes: bytes | None = None,
     ) -> None:
         folder = self._folder(run_id)
-        joblib.dump(model, folder / "model.joblib")
+        model.save(folder)
         (folder / "metrics.json").write_text(
             json.dumps(metrics, indent=2), encoding="utf-8"
         )
