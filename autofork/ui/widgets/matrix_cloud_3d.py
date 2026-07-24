@@ -44,6 +44,11 @@ class MatrixCloud3D(QWidget):
         self._df = df
         self.render_if_needed()
 
+    def set_recommendation(self, rec, target) -> None:
+        self._rec = rec
+        self._target = list(target)
+        self.render_if_needed()
+
     def render_if_needed(self) -> None:
         if self.isVisible() and self._df is not None:
             self._render()
@@ -67,4 +72,19 @@ class MatrixCloud3D(QWidget):
         self._ax.set_xlabel("angle (°)")
         self._ax.set_ylabel("load (kN)")
         self._ax.set_zlabel(f"{col} (µε)")
+        if self._rec is not None and self._target is not None:
+            ch_idx = self.channel_combo.currentIndex()
+            zr = self._target[ch_idx]
+            z_floor = float(z.min())
+            self._ax.plot(
+                [self._rec.angle, self._rec.angle],
+                [self._rec.load, self._rec.load],
+                [z_floor, zr],
+                color=COLORS["signal_blue"], linewidth=1.5,
+            )
+            self._ax.scatter(
+                [self._rec.angle], [self._rec.load], [zr],
+                color=COLORS["signal_blue"], s=140, marker="*",
+                edgecolors="white", linewidths=1.0, depthshade=False,
+            )
         self._canvas.draw()
