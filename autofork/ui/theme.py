@@ -149,6 +149,40 @@ def build_qss() -> str:
     QLineEdit:focus {{
         border: 2px solid {c['signal_blue']};
     }}
+    QComboBox {{
+        background: {c['surface']};
+        border: 1px solid {c['hairline']};
+        border-radius: {RADIUS['sm']}px;
+        padding: 6px 8px;
+        min-height: 18px;
+    }}
+    QComboBox:focus {{
+        border: 2px solid {c['signal_blue']};
+    }}
+    QComboBox::drop-down {{
+        border: none;
+        width: 28px;
+    }}
+    /* The popup does not inherit the light theme from the widget rule — on a
+       dark-mode OS it keeps the native dark palette, so style it explicitly. */
+    QComboBox QAbstractItemView {{
+        background: {c['surface']};
+        color: {c['deep_slate']};
+        border: 1px solid {c['hairline']};
+        selection-background-color: #DBEAFE;
+        selection-color: {c['deep_slate']};
+        outline: 0;
+        padding: 4px;
+    }}
+    QComboBox QAbstractItemView::item {{
+        min-height: 26px;
+        padding: 4px 8px;
+        border-radius: {RADIUS['sm']}px;
+    }}
+    QComboBox QAbstractItemView::item:hover {{
+        background: #EFF6FF;
+        color: {c['deep_slate']};
+    }}
     QTableView {{
         background: {c['surface']};
         alternate-background-color: #F8FAFC;

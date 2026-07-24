@@ -23,5 +23,5 @@ def run() -> int:
     app = QApplication([])
     app.setStyleSheet(build_qss())
     window = MainWindow(default_run_root())
-    window.show()
+    window.showMaximized()
     return app.exec()
