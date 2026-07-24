@@ -47,3 +47,13 @@ def test_seed_reproducible():
     m1 = HybridMLPCNN(seed=7, epochs=5); m1.fit(X, y)
     m2 = HybridMLPCNN(seed=7, epochs=5); m2.fit(X, y)
     np.testing.assert_allclose(m1.predict(X[:5]), m2.predict(X[:5]), rtol=1e-5, atol=1e-5)
+
+
+def test_hybrid_save_load_round_trip(tmp_path):
+    X, y = Xy(fake_matrix(60))
+    m = HybridMLPCNN(seed=3, epochs=5); m.fit(X, y)
+    m.save(tmp_path)
+    assert (tmp_path / "model.pt").exists()
+    assert (tmp_path / "model_arch.json").exists()
+    reloaded = HybridMLPCNN.load(tmp_path)
+    np.testing.assert_allclose(m.predict(X[:5]), reloaded.predict(X[:5]), rtol=1e-5, atol=1e-5)

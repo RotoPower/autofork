@@ -41,3 +41,13 @@ def test_predict_single_row():
 
 def test_model_tier_constant():
     assert MODEL_TIER == "sklearn-placeholder"
+
+
+def test_sklearn_save_load_round_trip(tmp_path):
+    df = fake_matrix(60)
+    Xtr, Xte, ytr, yte = split_matrix(df, seed=1)
+    m = SklearnPlaceholder(); m.fit(Xtr, ytr)
+    m.save(tmp_path)
+    assert (tmp_path / "model.joblib").exists()
+    reloaded = SklearnPlaceholder.load(tmp_path)
+    np.testing.assert_allclose(m.predict(Xte[:5]), reloaded.predict(Xte[:5]))

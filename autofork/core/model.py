@@ -5,8 +5,10 @@ F3 code is untouched by the swap (ML-1).
 """
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Protocol, runtime_checkable
 
+import joblib
 import numpy as np
 import pandas as pd
 from sklearn.model_selection import train_test_split
@@ -59,3 +61,10 @@ class SklearnPlaceholder:
     def predict(self, X) -> np.ndarray:
         pred = self._pipe.predict(np.asarray(X, dtype=float))
         return np.atleast_2d(pred)
+
+    def save(self, folder) -> None:
+        joblib.dump(self, Path(folder) / "model.joblib")
+
+    @classmethod
+    def load(cls, folder) -> "SklearnPlaceholder":
+        return joblib.load(Path(folder) / "model.joblib")
