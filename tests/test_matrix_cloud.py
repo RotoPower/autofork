@@ -27,3 +27,23 @@ def test_set_matrix_renders_scatter(qtbot):
     # one scatter collection with one point per matrix row
     assert len(w.ax.collections) == 1
     assert w.ax.collections[0]._offsets3d[0].shape[0] == 6
+
+
+def test_hidden_widget_does_not_render(qtbot):
+    w = MatrixCloud3D()
+    qtbot.addWidget(w)
+    # not shown → isVisible() is False → no scatter built
+    w.set_matrix(_matrix(6))
+    assert len(w.ax.collections) == 0
+
+
+def test_channel_change_updates_z(qtbot):
+    w = MatrixCloud3D()
+    qtbot.addWidget(w)
+    w.setVisible(True)
+    w.set_matrix(_matrix(6))
+    z_first = w.ax.collections[0]._offsets3d[2].copy()
+    w.channel_combo.setCurrentIndex(9)  # SG10
+    z_last = w.ax.collections[0]._offsets3d[2]
+    assert len(w.ax.collections) == 1        # still a single scatter
+    assert not (z_first == z_last).all()     # Z data actually changed
