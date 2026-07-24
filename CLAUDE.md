@@ -9,6 +9,10 @@ pure-Python science core, off-thread worker, and file-based per-run persistence.
 42 tests pass. See `docs/superpowers/specs/2026-07-22-autofork-design.md` (design)
 and `docs/superpowers/plans/2026-07-22-autofork-f1-f4-core.md` (implementation plan).
 
+Polish pass (2026-07-25): per-field input validation incl. non-finite rejection
+(NFR-4), non-blocking small-grid advisory (R2), permanent PLACEHOLDER banner (R1).
+See `docs/superpowers/specs/2026-07-25-input-robustness-and-placeholder-ux-design.md`.
+
 ## What AutoFork Is
 
 Desktop **analysis and recommendation** app (PySide6) for a front-fork durability

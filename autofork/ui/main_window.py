@@ -27,11 +27,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from autofork.core.envelope import Envelope
+from autofork.core.envelope import Envelope, EnvelopeError, LOW_ROW_ADVISORY
 from autofork.core.matrix import MATRIX_COLUMNS
 from autofork.core.model_hybrid import HYBRID_TIER
+from autofork.core.strain import TargetError, validate_target
 from autofork.data.run_store import RunStore
-from autofork.ui.theme import BADGE_STATES, COLORS
+from autofork.ui.theme import BADGE_STATES, COLORS, amber_style
 from autofork.ui.widgets.metric_card import MetricCard
 from autofork.ui.widgets.training_report_dialog import TrainingReportDialog
 from autofork.workers.iteration_worker import IterationWorker
@@ -308,6 +309,14 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(16)
 
+        placeholder_banner = QLabel(
+            "⚠ PLACEHOLDER — strain is a random stub (PRD M5). "
+            "Metrics & recommendation have no physical meaning yet."
+        )
+        placeholder_banner.setWordWrap(True)
+        placeholder_banner.setStyleSheet(amber_style())
+        layout.addWidget(placeholder_banner)
+
         # --- Recommendation hero (F4) ---
         hero = QFrame()
         hero.setObjectName("Hero")
@@ -429,9 +438,19 @@ class MainWindow(QMainWindow):
         self.thread.start()
 
     # ---- input parsing ---------------------------------------------------
+    @staticmethod
+    def _parse_float(text: str, field: str) -> float:
+        text = text.strip()
+        if not text:
+            raise EnvelopeError(field, f"{field} must not be empty")
+        try:
+            return float(text)
+        except ValueError:
+            raise EnvelopeError(field, f"{field} must be a number")
+
     def _read_envelope(self) -> Envelope:
         def val(name: str) -> float:
-            return float(self.env_inputs[name].text())
+            return self._parse_float(self.env_inputs[name].text(), name)
 
         return Envelope(
             angle_min=val("angle_min"), angle_max=val("angle_max"), angle_inc=val("angle_inc"),
@@ -440,9 +459,14 @@ class MainWindow(QMainWindow):
 
     def _read_target(self) -> list[float]:
         out: list[float] = []
-        for edit in self.sg_inputs:
+        for k, edit in enumerate(self.sg_inputs):
             text = edit.text().strip()
-            out.append(float(text) if text else None)
+            if not text:
+                raise TargetError(f"SG{k + 1}", f"SG{k + 1} must not be empty")
+            try:
+                out.append(float(text))
+            except ValueError:
+                raise TargetError(f"SG{k + 1}", f"SG{k + 1} must be a number")
         return out
 
     def _read_seed(self) -> int:
@@ -454,16 +478,24 @@ class MainWindow(QMainWindow):
     def _update_row_estimate(self) -> None:
         try:
             env = self._read_envelope()
-        except ValueError:
+        except (ValueError, EnvelopeError):
+            self.row_estimate_label.setStyleSheet(f"color:{COLORS['signal_blue']};")
             self.row_estimate_label.setText("—")
             return
         n_angle = len(env.axis_values("angle"))
         n_load = len(env.axis_values("load"))
         total = n_angle * n_load
         if total == 0:
+            self.row_estimate_label.setStyleSheet(f"color:{COLORS['signal_blue']};")
             self.row_estimate_label.setText("—")
             return
-        self.row_estimate_label.setText(f"{n_angle} × {n_load} = {total} rows")
+        base = f"{n_angle} × {n_load} = {total} rows"
+        if total < LOW_ROW_ADVISORY:
+            self.row_estimate_label.setStyleSheet(f"color:{COLORS['amber']};")
+            self.row_estimate_label.setText(f"{base} · few for training")
+        else:
+            self.row_estimate_label.setStyleSheet(f"color:{COLORS['signal_blue']};")
+            self.row_estimate_label.setText(base)
 
     # ---- step badges -------------------------------------------------------
     def _refresh_step_badges(self) -> None:
@@ -483,9 +515,11 @@ class MainWindow(QMainWindow):
         self.env_error_label.setVisible(False)
         try:
             envelope = self._read_envelope()
+            envelope.validate()
             target = self._read_target()
-        except ValueError:
-            QMessageBox.warning(self, "Invalid input", "Envelope and target must be numbers.")
+            validate_target(target)
+        except (EnvelopeError, TargetError) as exc:
+            self._on_failed(str(exc), exc.field)
             return
         self.seed = self._read_seed()
         self._set_busy("Sweeping angle × load grid…")
@@ -525,8 +559,14 @@ class MainWindow(QMainWindow):
         self.request_train.emit(tier, self.seed, hp)
 
     def _on_predict(self) -> None:
+        try:
+            target = self._read_target()
+            validate_target(target)
+        except (EnvelopeError, TargetError) as exc:
+            self._on_failed(str(exc), exc.field)
+            return
         self._set_busy("Predicting from target vector…")
-        self.request_predict.emit(self._read_target())
+        self.request_predict.emit(target)
 
     def _on_reset(self) -> None:
         self.table.setRowCount(0)
@@ -600,7 +640,8 @@ class MainWindow(QMainWindow):
         self.hero_angle_value.setStyleSheet("")
         self.hero_load_value.setStyleSheet("")
         self.hero_status.setText(
-            "✓ In envelope · snapped to grid" if rec.in_envelope else "⚠ Snapped to envelope"
+            "✓ In envelope · snapped · placeholder"
+            if rec.in_envelope else "⚠ Snapped to envelope · placeholder"
         )
         self.hero_status.setVisible(True)
         if self.current_run_id:

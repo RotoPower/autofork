@@ -13,10 +13,19 @@ COLORS = {
     "hairline": "#E5E7EB",
     "live_teal": "#14B8A6",
     "success": "#16A34A",
+    "amber": "#B45309",
 }
 
 RADIUS = {"sm": 6, "md": 10, "lg": 14, "full": 9999}
 SPACING = {"xs": 4, "sm": 8, "md": 16, "lg": 24, "xl": 32}
+
+
+def amber_style() -> str:
+    """Amber advisory box — shared by the small-grid label and PLACEHOLDER banner."""
+    return (
+        f"color:{COLORS['amber']}; background:#FFFBEB; border:1px solid #FDE68A;"
+        " border-radius:8px; padding:6px 8px; font-size:11px;"
+    )
 
 def _first_installed_font(*families: str) -> str:
     """Return the first font family available to matplotlib."""

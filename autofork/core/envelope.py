@@ -1,7 +1,10 @@
 """F1 — bench envelope: validation, grid enumeration, snap-to-increment."""
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
+
+LOW_ROW_ADVISORY = 25  # rows below this are few for training; advisory only
 
 
 class EnvelopeError(ValueError):
@@ -22,6 +25,13 @@ class Envelope:
     load_inc: float
 
     def validate(self) -> None:
+        for field, value in (
+            ("angle_min", self.angle_min), ("angle_max", self.angle_max),
+            ("angle_inc", self.angle_inc), ("load_min", self.load_min),
+            ("load_max", self.load_max), ("load_inc", self.load_inc),
+        ):
+            if not math.isfinite(value):
+                raise EnvelopeError(field, f"{field} must be a finite number")
         for axis, lo, hi, inc in (
             ("angle", self.angle_min, self.angle_max, self.angle_inc),
             ("load", self.load_min, self.load_max, self.load_inc),
@@ -55,6 +65,9 @@ class Envelope:
         angles = self.axis_values("angle")
         loads = self.axis_values("load")
         return [(a, l) for a in angles for l in loads]
+
+    def row_count(self) -> int:
+        return len(self.axis_values("angle")) * len(self.axis_values("load"))
 
     def _snap_axis(self, value: float, kind: str) -> float:
         values = self.axis_values(kind)
