@@ -5,17 +5,21 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QThread, Signal
+from PySide6.QtCore import Qt, QThread, QUrl, Signal
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
+    QFileDialog,
     QFrame,
     QGridLayout,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QLineEdit,
     QMainWindow,
     QMessageBox,
     QProgressBar,
     QPushButton,
+    QScrollArea,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -25,7 +29,7 @@ from PySide6.QtWidgets import (
 from autofork.core.envelope import Envelope
 from autofork.core.matrix import MATRIX_COLUMNS
 from autofork.data.run_store import RunStore
-from autofork.ui.theme import BADGE_STATES
+from autofork.ui.theme import BADGE_STATES, COLORS
 from autofork.ui.widgets.metric_card import MetricCard
 from autofork.ui.widgets.training_report_dialog import TrainingReportDialog
 from autofork.workers.iteration_worker import IterationWorker
@@ -35,7 +39,7 @@ from autofork.workers.iteration_worker import IterationWorker
 STATUS_COLUMN = "status"
 
 
-def _panel(title: str) -> tuple[QFrame, QVBoxLayout]:
+def _panel(title: str, trailing: QWidget | None = None) -> tuple[QFrame, QVBoxLayout]:
     frame = QFrame()
     frame.setObjectName("Panel")
     outer = QVBoxLayout(frame)
@@ -43,7 +47,14 @@ def _panel(title: str) -> tuple[QFrame, QVBoxLayout]:
     outer.setSpacing(12)
     eyebrow = QLabel(title.upper())
     eyebrow.setObjectName("Eyebrow")
-    outer.addWidget(eyebrow)
+    if trailing is None:
+        outer.addWidget(eyebrow)
+    else:
+        header = QHBoxLayout()
+        header.addWidget(eyebrow)
+        header.addStretch(1)
+        header.addWidget(trailing)
+        outer.addLayout(header)
     return frame, outer
 
 
@@ -65,7 +76,10 @@ class MainWindow(QMainWindow):
     def __init__(self, run_root: Path) -> None:
         super().__init__()
         self.setWindowTitle("AutoFork — Automatic Front Fork Iteration Bench")
-        self.resize(1280, 820)
+        # Fit the default size to the available screen; the input column
+        # scrolls when the window is shorter than its content.
+        avail = self.screen().availableGeometry()
+        self.resize(min(1280, avail.width() - 40), min(880, avail.height() - 60))
         self.store = RunStore(run_root)
         self.current_run_id: str | None = None
         self.seed = 42
@@ -84,7 +98,15 @@ class MainWindow(QMainWindow):
         root.setContentsMargins(20, 20, 20, 20)
         root.setSpacing(16)
 
-        root.addWidget(self._build_input_column(), 0)
+        # Scroll container so short windows scroll the input column instead of
+        # squeezing the grids below their minimum size (rows would overlap).
+        scroll = QScrollArea()
+        scroll.setWidget(self._build_input_column())
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setFixedWidth(378)  # 360 content + room for the scrollbar
+        root.addWidget(scroll, 0)
         root.addWidget(self._build_results_column(), 1)
 
     def _build_input_column(self) -> QWidget:
@@ -102,11 +124,14 @@ class MainWindow(QMainWindow):
         for k in range(10):
             row, coln = divmod(k, 5)
             box = QVBoxLayout()
+            box.setContentsMargins(0, 0, 0, 0)
             box.setSpacing(3)
             label = QLabel(f"SG{k + 1}")
             label.setObjectName("Eyebrow")
             box.addWidget(label)
             edit = QLineEdit("100")
+            # Grid columns otherwise shrink to ~43px, which scroll-clips 3+ digits.
+            edit.setMinimumWidth(60)
             self.sg_inputs.append(edit)
             box.addWidget(edit)
             container = QWidget()
@@ -116,7 +141,13 @@ class MainWindow(QMainWindow):
         layout.addWidget(tgt_panel)
 
         # --- Envelope panel (F1) — second, closes with the Generate Matrix action ---
-        env_panel, env_l = _panel("Envelope · F1")
+        self.row_estimate_label = QLabel("")
+        self.row_estimate_label.setObjectName("Eyebrow")
+        self.row_estimate_label.setStyleSheet(f"color:{COLORS['signal_blue']};")
+        self.row_estimate_label.setToolTip(
+            "Matrix rows the current envelope will generate (angle steps × load steps)."
+        )
+        env_panel, env_l = _panel("Envelope · F1", trailing=self.row_estimate_label)
         grid = QGridLayout()
         grid.setSpacing(6)
         self.env_inputs: dict[str, QLineEdit] = {}
@@ -134,6 +165,9 @@ class MainWindow(QMainWindow):
                 self.env_inputs[f"{key}_{part}"] = edit
                 grid.addWidget(edit, r, c)
         env_l.addLayout(grid)
+        for edit in self.env_inputs.values():
+            edit.textChanged.connect(self._update_row_estimate)
+        self._update_row_estimate()
 
         self.env_error_label = QLabel("")
         self.env_error_label.setWordWrap(True)
@@ -179,7 +213,7 @@ class MainWindow(QMainWindow):
         seed_label.setObjectName("Eyebrow")
         status_row.addWidget(seed_label)
         self.seed_input = QLineEdit(str(self.seed))
-        self.seed_input.setFixedWidth(48)
+        self.seed_input.setFixedWidth(72)
         self.seed_input.setAlignment(Qt.AlignCenter)
         status_row.addWidget(self.seed_input)
         reset_btn = QPushButton("Reset")
@@ -260,6 +294,7 @@ class MainWindow(QMainWindow):
         hero_title_box.addWidget(hero_eyebrow)
         hero_title_box.addWidget(hero_caption)
         hero_l.addLayout(hero_title_box)
+        hero_l.setAlignment(hero_title_box, Qt.AlignVCenter)
 
         for label_text, obj_prefix in (("ANGLE", "angle"), ("LOAD", "load")):
             box = QVBoxLayout()
@@ -271,68 +306,75 @@ class MainWindow(QMainWindow):
             value_row.setSpacing(4)
             value_label = QLabel("—")
             value_label.setObjectName("HeroMetric")
+            # Muted while no prediction exists; switched to full white on predict.
+            value_label.setStyleSheet("color:#64748B;")
             unit_label = QLabel("°" if obj_prefix == "angle" else "kN")
             unit_label.setObjectName("HeroUnit")
             value_row.addWidget(value_label)
             value_row.addWidget(unit_label)
             box.addLayout(value_row)
             hero_l.addLayout(box)
+            hero_l.setAlignment(box, Qt.AlignVCenter)
             setattr(self, f"hero_{obj_prefix}_value", value_label)
 
         hero_l.addStretch(1)
         self.hero_status = QLabel("")
         self.hero_status.setStyleSheet(
             "color:#4ADE80; background:rgba(22,163,74,0.16); border:1px solid rgba(22,163,74,0.4);"
-            " border-radius:999px; padding:6px 14px; font-weight:600; font-size:12px;"
+            " border-radius:999px; padding:6px 14px; font-weight:600; font-size:13px;"
         )
         self.hero_status.setVisible(False)
         hero_l.addWidget(self.hero_status)
         layout.addWidget(hero)
 
         # --- Matrix table (full width) ---
-        matrix_panel, matrix_l = _panel("Matrix · F3")
-        header_row = QHBoxLayout()
-        self.matrix_subtitle = QLabel("index, angle, load, SG1–SG10, status")
-        self.matrix_subtitle.setObjectName("Eyebrow")
-        header_row.addWidget(self.matrix_subtitle, 1)
+        export_bar = QWidget()
+        export_l = QHBoxLayout(export_bar)
+        export_l.setContentsMargins(0, 0, 0, 0)
+        export_l.setSpacing(8)
         self.btn_export_csv = QPushButton("Export CSV")
         self.btn_export_xlsx = QPushButton("Export Excel")
+        self.btn_export_csv.setEnabled(False)
+        self.btn_export_xlsx.setEnabled(False)
         self.btn_export_csv.clicked.connect(self._on_export_csv)
         self.btn_export_xlsx.clicked.connect(self._on_export_xlsx)
-        header_row.addWidget(self.btn_export_csv)
-        header_row.addWidget(self.btn_export_xlsx)
-        matrix_l.addLayout(header_row)
+        export_l.addWidget(self.btn_export_csv)
+        export_l.addWidget(self.btn_export_xlsx)
+        matrix_panel, matrix_l = _panel("Matrix · F3", trailing=export_bar)
+        matrix_l.setSpacing(6)
+        self.matrix_subtitle = QLabel("index, angle, load, SG1–SG10, status")
+        self.matrix_subtitle.setObjectName("Eyebrow")
+        matrix_l.addWidget(self.matrix_subtitle)
 
         self.table = QTableWidget(0, len(MATRIX_COLUMNS) + 1)
-        self.table.setHorizontalHeaderLabels([*MATRIX_COLUMNS, STATUS_COLUMN])
-        self.table.horizontalHeader().setStretchLastSection(True)
+        # Display-only header names; the dataframe/export keep MATRIX_COLUMNS as-is.
+        self.table.setHorizontalHeaderLabels(
+            ["#" if col == "index" else col for col in MATRIX_COLUMNS] + [STATUS_COLUMN]
+        )
         self.table.setAlternatingRowColors(True)
+        # Index stays narrow; every other column stretches to share the full
+        # table width equally, which also rules out horizontal scrolling.
+        header = self.table.horizontalHeader()
+        header.setSectionResizeMode(QHeaderView.Stretch)
+        header.setSectionResizeMode(0, QHeaderView.Fixed)
+        self.table.setColumnWidth(0, 40)
         matrix_l.addWidget(self.table)
         layout.addWidget(matrix_panel, 1)
 
         # --- Training summary (below matrix, full width) ---
-        train_panel, train_l = _panel("Training")
-        train_header = QHBoxLayout()
-        badge = QLabel("PLACEHOLDER")
-        badge.setStyleSheet(
-            "color:#92400E; background:#FEF3C7; border:1px solid #FCD34D;"
-            " border-radius:999px; padding:2px 8px; font-weight:600; font-size:10px;"
-        )
-        train_header.addStretch(1)
-        train_header.addWidget(badge)
-        train_l.addLayout(train_header)
-
-        cards_row = QHBoxLayout()
-        self.card_r2 = MetricCard("R² TEST", "—", "PLACEHOLDER — no physical meaning")
-        self.card_mae_angle = MetricCard("MAE ANGLE", "—", "°")
-        self.card_mae_load = MetricCard("MAE LOAD", "—", "kN")
-        cards_row.addWidget(self.card_r2)
-        cards_row.addWidget(self.card_mae_angle)
-        cards_row.addWidget(self.card_mae_load)
         self.btn_open_report = QPushButton("Open training report →")
         self.btn_open_report.setEnabled(False)
         self.btn_open_report.clicked.connect(self._on_open_report)
-        cards_row.addWidget(self.btn_open_report)
+        train_panel, train_l = _panel("Training", trailing=self.btn_open_report)
+
+        cards_row = QHBoxLayout()
+        cards_row.setSpacing(12)
+        self.card_r2 = MetricCard("R² TEST", "—", "PLACEHOLDER — no physical meaning")
+        self.card_mae_angle = MetricCard("MAE ANGLE", "—", "°")
+        self.card_mae_load = MetricCard("MAE LOAD", "—", "kN")
+        cards_row.addWidget(self.card_r2, 1)
+        cards_row.addWidget(self.card_mae_angle, 1)
+        cards_row.addWidget(self.card_mae_load, 1)
         train_l.addLayout(cards_row)
         layout.addWidget(train_panel)
 
@@ -379,6 +421,20 @@ class MainWindow(QMainWindow):
         except ValueError:
             return self.seed
 
+    def _update_row_estimate(self) -> None:
+        try:
+            env = self._read_envelope()
+        except ValueError:
+            self.row_estimate_label.setText("—")
+            return
+        n_angle = len(env.axis_values("angle"))
+        n_load = len(env.axis_values("load"))
+        total = n_angle * n_load
+        if total == 0:
+            self.row_estimate_label.setText("—")
+            return
+        self.row_estimate_label.setText(f"{n_angle} × {n_load} = {total} rows")
+
     # ---- step badges -------------------------------------------------------
     def _refresh_step_badges(self) -> None:
         matrix_done = self.worker.matrix is not None if hasattr(self, "worker") else False
@@ -419,6 +475,8 @@ class MainWindow(QMainWindow):
         self.current_run_id = None
         self.hero_angle_value.setText("—")
         self.hero_load_value.setText("—")
+        self.hero_angle_value.setStyleSheet("color:#64748B;")
+        self.hero_load_value.setStyleSheet("color:#64748B;")
         self.hero_status.setVisible(False)
         self.card_r2.set_value("—")
         self.card_mae_angle.set_value("—")
@@ -426,6 +484,8 @@ class MainWindow(QMainWindow):
         self.btn_train.setEnabled(False)
         self.btn_predict.setEnabled(False)
         self.btn_open_report.setEnabled(False)
+        self.btn_export_csv.setEnabled(False)
+        self.btn_export_xlsx.setEnabled(False)
         self._set_status("Ready")
         self.progress_bar.setValue(0)
         self._refresh_step_badges()
@@ -438,7 +498,8 @@ class MainWindow(QMainWindow):
     # ---- worker signal handlers -----------------------------------------
     def _on_matrix_ready(self, df) -> None:
         self._populate_table(df)
-        now = datetime.now().isoformat(timespec="seconds")
+        created = datetime.now()
+        now = created.isoformat(timespec="seconds")
         run_id = self.store.make_run_id(now, uuid.uuid4().hex[:6])
         env = self._read_envelope()
         self.store.create_run(
@@ -448,10 +509,16 @@ class MainWindow(QMainWindow):
             self._pending_target, self.seed, df,
         )
         self.current_run_id = run_id
-        self.matrix_subtitle.setText(f"{len(df)} rows · training set · run {run_id}")
+        # English date display; the raw run id stays available in the tooltip.
+        stamp = created.strftime("%b %d, %Y %H:%M:%S")
+        suffix = run_id.rsplit("_", 1)[-1]
+        self.matrix_subtitle.setText(f"{len(df)} rows · training set · {stamp} · run {suffix}")
+        self.matrix_subtitle.setToolTip(f"Run folder: {run_id}")
         self._end_busy(f"Matrix ready ({len(df)} rows)")
         self.btn_train.setEnabled(True)
         self.btn_predict.setEnabled(False)
+        self.btn_export_csv.setEnabled(True)
+        self.btn_export_xlsx.setEnabled(True)
         self._refresh_step_badges()
 
     def _on_trained(self, metrics: dict, diagnostics) -> None:
@@ -472,6 +539,8 @@ class MainWindow(QMainWindow):
     def _on_predicted(self, rec) -> None:
         self.hero_angle_value.setText(f"{rec.angle:g}")
         self.hero_load_value.setText(f"{rec.load:g}")
+        self.hero_angle_value.setStyleSheet("")
+        self.hero_load_value.setStyleSheet("")
         self.hero_status.setText(
             "✓ In envelope · snapped to grid" if rec.in_envelope else "⚠ Snapped to envelope"
         )
@@ -524,6 +593,7 @@ class MainWindow(QMainWindow):
                 item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 self.table.setItem(r, c, item)
             status_item = QTableWidgetItem("Saved")
+            status_item.setTextAlignment(Qt.AlignCenter)
             status_item.setForeground(Qt.GlobalColor.darkGreen)
             font = status_item.font()
             font.setBold(True)
@@ -543,20 +613,47 @@ class MainWindow(QMainWindow):
         self._set_status(message)
 
     def _on_export_csv(self) -> None:
-        if self.current_run_id is None:
-            return
-        df = self.store.load_matrix(self.current_run_id)
-        out = self.store.root / self.current_run_id / "export.csv"
-        df.to_csv(out, index=False)
-        self._set_status(f"Exported CSV → {out}")
+        self._export_matrix("csv", "CSV files (*.csv)")
 
     def _on_export_xlsx(self) -> None:
+        self._export_matrix("xlsx", "Excel files (*.xlsx)")
+
+    def _export_matrix(self, kind: str, file_filter: str) -> None:
         if self.current_run_id is None:
             return
+        # Save-As dialog doubles as the confirmation step: the user picks (or
+        # cancels) the destination instead of a silent write into runs/.
+        default_dir = Path.home() / "Documents"
+        suggested = str(default_dir / f"{self.current_run_id}_matrix.{kind}")
+        path, _ = QFileDialog.getSaveFileName(self, "Export matrix", suggested, file_filter)
+        if not path:
+            return
         df = self.store.load_matrix(self.current_run_id)
-        out = self.store.root / self.current_run_id / "export.xlsx"
-        df.to_excel(out, index=False)
-        self._set_status(f"Exported Excel → {out}")
+        try:
+            if kind == "csv":
+                df.to_csv(path, index=False)
+            else:
+                df.to_excel(path, index=False)
+        except OSError as exc:
+            QMessageBox.critical(
+                self, "Export failed",
+                f"Could not write the file:\n{path}\n\n{exc}\n\n"
+                "Close the file if it is open in another program and try again.",
+            )
+            return
+        self._set_status(f"Exported {kind.upper()} → {path}")
+        box = QMessageBox(self)
+        box.setWindowTitle("Export complete")
+        box.setIcon(QMessageBox.Information)
+        box.setText(f"Matrix ({len(df)} rows) exported to:\n{path}")
+        open_file = box.addButton("Open File", QMessageBox.AcceptRole)
+        open_folder = box.addButton("Open Folder", QMessageBox.ActionRole)
+        box.addButton(QMessageBox.Close)
+        box.exec()
+        if box.clickedButton() is open_file:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(path))
+        elif box.clickedButton() is open_folder:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(path).parent)))
 
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt override
         self.report_dialog.close()

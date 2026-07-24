@@ -47,6 +47,43 @@ def build_qss() -> str:
     QLabel {{
         background: transparent;
     }}
+    QScrollArea {{
+        background: transparent;
+        border: none;
+    }}
+    QScrollArea > QWidget > QWidget {{
+        background: transparent;
+    }}
+    QScrollBar:vertical {{
+        background: transparent;
+        width: 10px;
+        margin: 0;
+    }}
+    QScrollBar:horizontal {{
+        background: transparent;
+        height: 10px;
+        margin: 0;
+    }}
+    QScrollBar::handle {{
+        background: #CBD5E1;
+        border-radius: 5px;
+    }}
+    QScrollBar::handle:vertical {{
+        min-height: 24px;
+    }}
+    QScrollBar::handle:horizontal {{
+        min-width: 24px;
+    }}
+    QScrollBar::handle:hover {{
+        background: #94A3B8;
+    }}
+    QScrollBar::add-line, QScrollBar::sub-line {{
+        width: 0;
+        height: 0;
+    }}
+    QScrollBar::add-page, QScrollBar::sub-page {{
+        background: transparent;
+    }}
     QFrame#Panel {{
         background: {c['surface']};
         border: 1px solid {c['hairline']};
@@ -55,7 +92,7 @@ def build_qss() -> str:
     QLabel#Eyebrow {{
         color: {c['instrument_gray']};
         font-family: "{FONT_MONO}";
-        font-size: 11px;
+        font-size: 12px;
         letter-spacing: 1px;
     }}
     QLabel#Metric {{
@@ -69,10 +106,22 @@ def build_qss() -> str:
         border-radius: {RADIUS['md']}px;
         padding: 8px 16px;
     }}
+    QPushButton:hover {{
+        background: #F8FAFC;
+        border-color: #CBD5E1;
+    }}
+    QPushButton:disabled {{
+        background: {c['cool_fog']};
+        color: #B0B9C6;
+        border-color: #EDF0F4;
+    }}
     QPushButton#Primary {{
         background: {c['signal_blue']};
         color: {c['surface']};
         border: none;
+    }}
+    QPushButton#Primary:hover {{
+        background: #1D4ED8;
     }}
     QPushButton#Primary:disabled {{
         background: {c['hairline']};
@@ -96,6 +145,26 @@ def build_qss() -> str:
         alternate-background-color: #F8FAFC;
         border: 1px solid {c['hairline']};
         gridline-color: {c['hairline']};
+        selection-background-color: #DBEAFE;
+        selection-color: {c['deep_slate']};
+    }}
+    QTableView::item:hover {{
+        background: #EFF6FF;
+    }}
+    QHeaderView::section {{
+        background: #F1F5F9;
+        color: {c['deep_slate']};
+        border: none;
+        border-right: 1px solid {c['hairline']};
+        border-bottom: 1px solid {c['hairline']};
+        padding: 4px 8px;
+        font-weight: 600;
+        font-size: 12px;
+    }}
+    QTableCornerButton::section {{
+        background: #F1F5F9;
+        border: none;
+        border-bottom: 1px solid {c['hairline']};
     }}
     QFrame#Hero {{
         background: {c['deep_slate']};
@@ -105,22 +174,22 @@ def build_qss() -> str:
     QLabel#HeroEyebrow {{
         color: #94A3B8;
         font-family: "{FONT_MONO}";
-        font-size: 11px;
+        font-size: 13px;
         letter-spacing: 1px;
     }}
     QLabel#HeroCaption {{
         color: #CBD5E1;
         font-weight: 600;
-        font-size: 13px;
+        font-size: 15px;
     }}
     QLabel#HeroMetric {{
         color: {c['surface']};
-        font-size: 34px;
+        font-size: 40px;
         font-weight: 700;
     }}
     QLabel#HeroUnit {{
-        color: #64748B;
-        font-size: 15px;
+        color: #94A3B8;
+        font-size: 18px;
         font-weight: 500;
     }}
     QLabel#StatusSaved {{
