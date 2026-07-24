@@ -50,7 +50,8 @@ autofork/
 │   ├── envelope.py      # F1: validation, grid enumeration, snap-to-increment
 │   ├── strain.py        # F3.2: generate_strain() stub — SEAM #1 + target validation
 │   ├── matrix.py        # F3.1/3.3: sweep grid → DataFrame (index,angle,load,SG1..SG10)
-│   ├── model.py         # F3.4: Regressor protocol + SklearnPlaceholder — SEAM #2
+│   ├── model.py         # F3.4: Regressor protocol + SklearnPlaceholder + tier registry/make_regressor — SEAM #2
+│   ├── model_hybrid.py  # F3.4/M6: HybridMLPCNN (PyTorch) — CNN(2×5)+MLP → (angle,load)
 │   ├── recommend.py     # F3.5/F4: predict, snap, envelope check
 │   └── diagnostics.py   # F4.2: metrics (R²/MAE/RMSE) + plot data
 ├── data/
@@ -72,8 +73,10 @@ autofork/
 
 - **`core/strain.generate_strain(angle, load, target, rng)`** — random stub now; real bench
   measurements later (M5). Locked signature; only its body changes on swap.
-- **`core/model.Regressor`** (fit/predict protocol) — `SklearnPlaceholder` (StandardScaler →
-  MLPRegressor) now; Hybrid MLP+CNN (PyTorch) later (M6).
+- **`core/model.Regressor`** (fit/predict/save/load protocol) — two coexisting tiers behind
+  `make_regressor(tier, seed, **hp)`: `SklearnPlaceholder` (StandardScaler → MLPRegressor,
+  default) and `HybridMLPCNN` (PyTorch, M6 — implemented). Tier chosen per run via the Train-panel
+  dropdown; recorded in `run_meta.model_tier`.
 
 Swapping either must NOT touch the sweep/matrix/worker/UI code.
 
@@ -107,12 +110,12 @@ Swapping either must NOT touch the sweep/matrix/worker/UI code.
 |---|---|
 | GUI | `pyside6` (native Qt Widgets, no WebEngine) |
 | Numerics | `numpy`, `pandas`, `scipy` |
-| ML (current) | `scikit-learn`, `joblib` |
+| ML | `scikit-learn`, `joblib` (placeholder tier); `torch` (Hybrid MLP+CNN tier, M6) |
 | Charts | `matplotlib` (FigureCanvasQTAgg) |
 | Export | `openpyxl` (Excel) |
 | Dev | `pytest`, `pytest-qt` |
 
-Deferred (PRD M6): `torch` (Hybrid MLP+CNN); `pyqtgraph`/`pyopengl`/`pyvista` (3D).
+Deferred (PRD M6+): `pyqtgraph`/`pyopengl`/`pyvista` (3D).
 Fonts: Inter / JetBrains Mono (free fallbacks for DESIGN.md's Geist / Geist Mono).
 
 ### Commands
