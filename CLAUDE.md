@@ -58,9 +58,12 @@ autofork/
 ├── workers/
 │   └── iteration_worker.py  # NFR-1: QThread worker, orchestrates core, emits signals
 ├── ui/
-│   ├── theme.py         # DESIGN.md tokens → global QSS + matplotlib rc
-│   ├── widgets/         # MetricCard, TrainingCharts (matplotlib FigureCanvasQTAgg)
-│   └── main_window.py   # F1–F4 layout + worker wiring
+│   ├── theme.py         # DESIGN.md tokens → global QSS + matplotlib rc + BADGE_STATES
+│   ├── widgets/
+│   │   ├── metric_card.py            # training-summary metric tile (R²/MAE)
+│   │   ├── training_charts.py        # matplotlib FigureCanvasQTAgg diagnostics
+│   │   └── training_report_dialog.py # pop-out training report (charts + metrics)
+│   └── main_window.py   # F1–F4 layout + worker wiring + CSV/Excel export
 ├── app.py               # QApplication bootstrap
 └── __main__.py          # entry point (poetry run autofork)
 ```
@@ -73,6 +76,19 @@ autofork/
   MLPRegressor) now; Hybrid MLP+CNN (PyTorch) later (M6).
 
 Swapping either must NOT touch the sweep/matrix/worker/UI code.
+
+### UI layout (as built)
+
+`main_window.py` is a two-column workspace (see `DESIGN.md`):
+
+- **Left input column** (scrolls) — order is Target Strain (F2) → Envelope (F1)
+  with live row-estimate → the three actions as numbered step badges (1 Generate ·
+  2 Train · 3 Predict) that gate on each other (Train enabled after a matrix,
+  Predict after training). Seed + Reset live in the envelope status row.
+- **Right results column** — Deep-Slate recommendation hero (F4: Angle/Load +
+  in-envelope/snapped pill), full-width matrix table with **Export CSV / Excel**
+  (Save-As dialog is the confirm step), and a training-summary card row with a
+  pop-out training report dialog.
 
 ### Key design rules (NFRs)
 

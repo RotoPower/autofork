@@ -45,21 +45,27 @@ spacing:
 ## Overview
 
 Control-Room Precision meets Blueprint Minimalism. AutoFork — RotoPower's
-automatic front-fork benchmark — is the control application for an automated
-front-fork durability bench: it drives a robot that sweeps test angle and load,
-reads ten strain-gauge channels live, and recommends the setup whose strain sits
-closest to target — collapsing a manual, multi-day iteration into a supervised
-loop. The interface reads like the instrumentation it fronts: engineered,
-legible, and quietly confident. Nothing decorative earns its place unless it
-clarifies a reading or an action.
+automatic front-fork benchmark — is a desktop **analysis and recommendation**
+app for a front-fork durability test bench. The engineer enters the angle & load
+envelope and a 10-point target strain vector; the app sweeps the angle × load
+grid, generates strain per node, trains a regressor on that matrix in-app, and
+recommends the setup whose predicted strain sits closest to target — collapsing a
+manual, multi-day iteration into a single supervised run. The interface reads
+like the instrumentation it fronts: engineered, legible, and quietly confident.
+Nothing decorative earns its place unless it clarifies a reading or an action.
 
-The system runs two coordinated surfaces. **Authentication** lives on a deep
-navy canvas etched with a faint technical grid and soft radial glows — a
-blueprint under studio light. **The workspace** flips to a bright, structured
-light theme: white panels on cool fog, hairline borders, and generous whitespace
-that gives calibration, live monitoring, iteration control, and recommendation
-readouts room to breathe. Both are held together by a single, disciplined
-accent — Signal Blue — the only color permitted to mean "act."
+> The strain values are a seeded **random stub** (no physical meaning) until
+> real bench data replaces them; all metrics and recommendations are labeled
+> **PLACEHOLDER** accordingly. The app does **not** talk to hardware, monitor
+> live sensors, or calibrate — it consumes only the engineer's typed envelope
+> and target, and everything runs offline on the desktop.
+
+The build is a single, bright, structured **light workspace**: white panels on
+cool fog, hairline borders, and generous whitespace that give the envelope,
+target, matrix, training, and recommendation readouts room to breathe. One deep
+Deep-Slate **recommendation hero** anchors the result. Everything is held
+together by a single, disciplined accent — Signal Blue — the only color
+permitted to mean "act."
 
 The color, type, and shape tokens below are AutoFork's own system, not lifted
 from any mockup; product screens should be built from these, using the vendor
@@ -81,12 +87,14 @@ status accents. Chrome stays quiet so data and state can speak.
   cool-gray ground that makes white panels read as elevated.
 - **Surface — White (#FFFFFF):** Cards, sidebar, inputs, and panels in the light
   theme. Separated from canvas by border, not shadow.
-- **Ink — Blueprint Navy (#0B1220):** The deep auth/marketing backdrop. Hosts the
-  technical grid texture and radial blue glows.
+- **Ink — Blueprint Navy (#0B1220):** Reserved deep-canvas tone for future dark
+  surfaces (e.g. a marketing/auth backdrop). Not used in the current build — the
+  recommendation hero uses Deep Slate.
 - **Border — Hairline (#E5E7EB):** One-pixel dividers and card outlines. Structure
   through line weight, not weight of shadow.
-- **Cyan — Live Teal (#14B8A6):** Secondary accent for energy, throughput, and
-  "live" status. A supporting voice to Signal Blue — never a second CTA color.
+- **Cyan — Live Teal (#14B8A6):** Reserved supporting accent for energy and
+  throughput. Held for future use — never a second CTA color; the current build
+  leans on Signal Blue and Access Green alone.
 - **Success — Access Green (#16A34A):** Positive state and access badges
   (e.g. "Full Access"), rendered as green text on a pale green fill.
 
@@ -121,12 +129,15 @@ Corners are soft but restrained — engineered, not playful.
 
 ## Signature Motifs
 
-- **The blueprint grid** — a faint square technical grid with occasional corner
-  ticks behind the auth hero, evoking schematics and asset drawings.
-- **Radial glows** — blurred Signal-Blue circles bleeding off-canvas edges to give
-  the dark surface atmosphere without noise.
-- **Tinted icon tiles** — rounded squares with a low-opacity accent fill (blue,
-  teal) holding line icons; the primary way iconography is presented.
-- **Metric-first cards** — an icon tile, a quiet label, a large bold number, a
-  hairline rule, and a Signal-Blue "See all →" link. The atomic unit of the
-  dashboard.
+- **Numbered step badges** — a small round badge (idle gray → Signal-Blue active →
+  Signal-Blue ✓ done) beside each workflow action (1 Generate · 2 Train · 3
+  Predict), turning the F1→F4 sequence into a visible, self-tracking progression.
+- **The recommendation hero** — one wide Deep-Slate panel that anchors the result
+  column: mono eyebrow label, then large bold Angle and Load metrics with muted
+  unit suffixes, and a rounded status pill (Access-Green "in envelope" / amber
+  "snapped"). The single dark surface in an otherwise light workspace.
+- **Metric-first cards** — a quiet mono label, a large bold number, and a small
+  caption (unit or the PLACEHOLDER disclaimer). The atomic unit of the training
+  summary (R² · MAE angle · MAE load).
+- **Tinted icon tiles** — rounded squares with a low-opacity accent fill holding
+  line icons; the reserved pattern for iconography as the UI grows.
