@@ -1,3 +1,5 @@
+import math
+
 import numpy as np
 import pytest
 from autofork.core.strain import generate_strain, validate_target, TargetError, N_GAUGES
@@ -43,3 +45,12 @@ def test_validate_target_rejects_non_numeric():
     with pytest.raises(TargetError) as ei:
         validate_target(bad)
     assert ei.value.field == "SG1"
+
+
+@pytest.mark.parametrize("bad", [math.nan, math.inf, -math.inf])
+def test_validate_target_rejects_non_finite(bad):
+    target = [100.0] * 10
+    target[2] = bad
+    with pytest.raises(TargetError) as ei:
+        validate_target(target)
+    assert ei.value.field == "SG3"

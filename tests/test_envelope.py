@@ -1,5 +1,7 @@
+import math
+
 import pytest
-from autofork.core.envelope import Envelope, EnvelopeError
+from autofork.core.envelope import Envelope, EnvelopeError, LOW_ROW_ADVISORY
 
 
 def make(**kw):
@@ -26,6 +28,33 @@ def test_validate_rejects_max_below_min():
     with pytest.raises(EnvelopeError) as ei:
         make(angle_max=10).validate()
     assert ei.value.field == "angle_max"
+
+
+@pytest.mark.parametrize("field", [
+    "angle_min", "angle_max", "angle_inc", "load_min", "load_max", "load_inc",
+])
+@pytest.mark.parametrize("bad", [math.nan, math.inf, -math.inf])
+def test_validate_rejects_non_finite(field, bad):
+    with pytest.raises(EnvelopeError) as ei:
+        make(**{field: bad}).validate()
+    assert ei.value.field == field
+
+
+def test_row_count_matches_grid():
+    env = make()
+    assert env.row_count() == len(env.grid()) == 13 * 6
+
+
+def test_advisory_boundary():
+    # 25 rows (angle 0..24 step 1) × 1 load -> not low; 24 rows -> low.
+    at_threshold = make(angle_min=0, angle_max=24, angle_inc=1,
+                        load_min=0, load_max=0, load_inc=1)
+    below = make(angle_min=0, angle_max=23, angle_inc=1,
+                load_min=0, load_max=0, load_inc=1)
+    assert at_threshold.row_count() == 25
+    assert below.row_count() == 24
+    assert at_threshold.row_count() >= LOW_ROW_ADVISORY
+    assert below.row_count() < LOW_ROW_ADVISORY
 
 
 def test_validate_rejects_non_positive_increment():

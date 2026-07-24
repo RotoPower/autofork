@@ -6,6 +6,7 @@ Nothing else in F3 changes when this function's body is swapped.
 """
 from __future__ import annotations
 
+import math
 import numbers
 
 import numpy as np
@@ -31,6 +32,8 @@ def validate_target(target: list[float]) -> None:
         gauge = f"SG{k + 1}"
         if value is None or isinstance(value, bool) or not isinstance(value, numbers.Real):
             raise TargetError(gauge, f"{gauge} must be a number")
+        if not math.isfinite(value):
+            raise TargetError(gauge, f"{gauge} must be a finite number")
         if value < 0:
             raise TargetError(gauge, f"{gauge} must be >= 0")
 
