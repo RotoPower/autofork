@@ -36,11 +36,16 @@ FONT_MONO = _first_installed_font("JetBrains Mono", "Consolas", "DejaVu Sans Mon
 def build_qss() -> str:
     c = COLORS
     return f"""
-    QWidget {{
+    QMainWindow, QDialog {{
         background: {c['cool_fog']};
+    }}
+    QWidget {{
         color: {c['deep_slate']};
         font-family: "{FONT_UI}";
         font-size: 14px;
+    }}
+    QLabel {{
+        background: transparent;
     }}
     QFrame#Panel {{
         background: {c['surface']};
@@ -81,12 +86,14 @@ def build_qss() -> str:
         border: 1px solid {c['hairline']};
         border-radius: {RADIUS['sm']}px;
         padding: 6px 8px;
+        min-height: 18px; /* content box; +padding+border = 32px so 14px text never clips */
     }}
     QLineEdit:focus {{
         border: 2px solid {c['signal_blue']};
     }}
     QTableView {{
         background: {c['surface']};
+        alternate-background-color: #F8FAFC;
         border: 1px solid {c['hairline']};
         gridline-color: {c['hairline']};
     }}

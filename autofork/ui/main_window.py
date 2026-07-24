@@ -89,7 +89,7 @@ class MainWindow(QMainWindow):
 
     def _build_input_column(self) -> QWidget:
         col = QWidget()
-        col.setFixedWidth(300)
+        col.setFixedWidth(360)
         layout = QVBoxLayout(col)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(14)
@@ -306,6 +306,7 @@ class MainWindow(QMainWindow):
         self.table = QTableWidget(0, len(MATRIX_COLUMNS) + 1)
         self.table.setHorizontalHeaderLabels([*MATRIX_COLUMNS, STATUS_COLUMN])
         self.table.horizontalHeader().setStretchLastSection(True)
+        self.table.setAlternatingRowColors(True)
         matrix_l.addWidget(self.table)
         layout.addWidget(matrix_panel, 1)
 
@@ -425,7 +426,7 @@ class MainWindow(QMainWindow):
         self.btn_train.setEnabled(False)
         self.btn_predict.setEnabled(False)
         self.btn_open_report.setEnabled(False)
-        self.status_label.setText("Ready")
+        self._set_status("Ready")
         self.progress_bar.setValue(0)
         self._refresh_step_badges()
 
@@ -495,16 +496,32 @@ class MainWindow(QMainWindow):
 
     def _on_progress(self, pct: int, msg: str) -> None:
         self.progress_bar.setValue(pct)
-        self.status_label.setText(f"{msg} ({pct}%)")
+        self._set_status(f"{msg} ({pct}%)")
 
     # ---- helpers ---------------------------------------------------------
+    def _set_status(self, message: str) -> None:
+        # The status label shares its row with SEED + Reset, so long messages
+        # (e.g. export paths) are elided; the full text lives in the tooltip.
+        self.status_label.setToolTip(message)
+        metrics = self.status_label.fontMetrics()
+        width = max(self.status_label.width() - 4, 60)
+        self.status_label.setText(metrics.elidedText(message, Qt.ElideRight, width))
+
     def _populate_table(self, df) -> None:
         self.table.setRowCount(len(df))
         for r in range(len(df)):
             for c, col in enumerate(MATRIX_COLUMNS):
                 # Display index is 1-based; the underlying dataframe stays 0-based.
                 value = r + 1 if col == "index" else df.iloc[r][col]
-                item = QTableWidgetItem(f"{value:g}" if col != "index" else str(value))
+                if col == "index":
+                    text = str(value)
+                elif col.startswith("SG"):
+                    # Display rounding only — matrix.csv keeps full precision.
+                    text = f"{value:.2f}"
+                else:
+                    text = f"{value:g}"
+                item = QTableWidgetItem(text)
+                item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 self.table.setItem(r, c, item)
             status_item = QTableWidgetItem("Saved")
             status_item.setForeground(Qt.GlobalColor.darkGreen)
@@ -518,12 +535,12 @@ class MainWindow(QMainWindow):
         self.btn_train.setEnabled(False)
         self.btn_predict.setEnabled(False)
         self.progress_bar.setValue(5)
-        self.status_label.setText(message)
+        self._set_status(message)
 
     def _end_busy(self, message: str) -> None:
         self.btn_generate.setEnabled(True)
         self.progress_bar.setValue(100)
-        self.status_label.setText(message)
+        self._set_status(message)
 
     def _on_export_csv(self) -> None:
         if self.current_run_id is None:
@@ -531,7 +548,7 @@ class MainWindow(QMainWindow):
         df = self.store.load_matrix(self.current_run_id)
         out = self.store.root / self.current_run_id / "export.csv"
         df.to_csv(out, index=False)
-        self.status_label.setText(f"Exported CSV → {out}")
+        self._set_status(f"Exported CSV → {out}")
 
     def _on_export_xlsx(self) -> None:
         if self.current_run_id is None:
@@ -539,7 +556,7 @@ class MainWindow(QMainWindow):
         df = self.store.load_matrix(self.current_run_id)
         out = self.store.root / self.current_run_id / "export.xlsx"
         df.to_excel(out, index=False)
-        self.status_label.setText(f"Exported Excel → {out}")
+        self._set_status(f"Exported Excel → {out}")
 
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt override
         self.report_dialog.close()
