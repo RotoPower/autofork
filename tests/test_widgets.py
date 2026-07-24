@@ -1,10 +1,48 @@
 import numpy as np
+import pandas as pd
 import pytest
 from autofork.core.diagnostics import Diagnostics
+from autofork.core.matrix import MATRIX_COLUMNS
 from autofork.core.model_hybrid import HYBRID_TIER
+from autofork.core.recommend import Recommendation
 from autofork.ui.main_window import MainWindow
 from autofork.ui.widgets.metric_card import MetricCard
 from autofork.ui.widgets.training_charts import TrainingCharts
+
+
+def _demo_matrix(n=6):
+    rows = [[i, 30 + i * 10, i * 20, *[float(i + k) for k in range(10)]] for i in range(n)]
+    return pd.DataFrame(rows, columns=MATRIX_COLUMNS)
+
+
+def test_cloud_hidden_by_default_and_toggles(qtbot, tmp_path):
+    w = MainWindow(tmp_path)
+    qtbot.addWidget(w)
+    try:
+        assert w.cloud_toggle.isChecked() is False
+        assert w.cloud.isVisibleTo(w) is False
+        w.cloud_toggle.setChecked(True)
+        assert w.cloud.isVisibleTo(w) is True
+    finally:
+        w.close()
+
+
+def test_cloud_receives_matrix_and_recommendation(qtbot, tmp_path):
+    w = MainWindow(tmp_path)
+    qtbot.addWidget(w)
+    try:
+        w.cloud_toggle.setChecked(True)
+        w._pending_target = [float(k) for k in range(10)]
+        w._on_matrix_ready(_demo_matrix(6))
+        assert w.cloud._df is not None
+        rec = Recommendation(angle=70.0, load=40.0, raw_angle=70.0, raw_load=40.0, in_envelope=True)
+        w._on_predicted(rec)
+        assert w.cloud._rec is rec
+        w._on_reset()
+        assert w.cloud._df is None
+        assert w.cloud_toggle.isChecked() is False
+    finally:
+        w.close()
 
 
 def test_tier_dropdown_toggles_hyperparam_row(qtbot, tmp_path):

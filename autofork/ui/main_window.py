@@ -8,6 +8,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QThread, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QFileDialog,
     QFrame,
@@ -33,6 +34,7 @@ from autofork.core.model_hybrid import HYBRID_TIER
 from autofork.core.strain import TargetError, validate_target
 from autofork.data.run_store import RunStore
 from autofork.ui.theme import BADGE_STATES, COLORS, amber_style
+from autofork.ui.widgets.matrix_cloud_3d import MatrixCloud3D
 from autofork.ui.widgets.metric_card import MetricCard
 from autofork.ui.widgets.training_report_dialog import TrainingReportDialog
 from autofork.workers.iteration_worker import IterationWorker
@@ -417,6 +419,18 @@ class MainWindow(QMainWindow):
         train_l.addLayout(cards_row)
         layout.addWidget(train_panel)
 
+        # --- 3D matrix cloud (PRD §10 / M6) — collapsible, off by default ---
+        self.cloud_toggle = QCheckBox("Show 3D")
+        cloud_panel, cloud_l = _panel("3D Matrix Cloud", trailing=self.cloud_toggle)
+        cloud_sub = QLabel("PLACEHOLDER — strain is a random stub (PRD M5)")
+        cloud_sub.setObjectName("Eyebrow")
+        cloud_l.addWidget(cloud_sub)
+        self.cloud = MatrixCloud3D()
+        self.cloud.setVisible(False)
+        cloud_l.addWidget(self.cloud)
+        self.cloud_toggle.toggled.connect(self._on_toggle_cloud)
+        layout.addWidget(cloud_panel)
+
         return col
 
     # ---- worker thread ---------------------------------------------------
@@ -570,6 +584,8 @@ class MainWindow(QMainWindow):
 
     def _on_reset(self) -> None:
         self.table.setRowCount(0)
+        self.cloud.clear()
+        self.cloud_toggle.setChecked(False)
         self.current_run_id = None
         self.hero_angle_value.setText("—")
         self.hero_load_value.setText("—")
@@ -588,6 +604,11 @@ class MainWindow(QMainWindow):
         self.progress_bar.setValue(0)
         self._refresh_step_badges()
 
+    def _on_toggle_cloud(self, checked: bool) -> None:
+        self.cloud.setVisible(checked)
+        if checked:
+            self.cloud.render_if_needed()
+
     def _on_open_report(self) -> None:
         self.report_dialog.show()
         self.report_dialog.raise_()
@@ -596,6 +617,7 @@ class MainWindow(QMainWindow):
     # ---- worker signal handlers -----------------------------------------
     def _on_matrix_ready(self, df) -> None:
         self._populate_table(df)
+        self.cloud.set_matrix(df)
         created = datetime.now()
         now = created.isoformat(timespec="seconds")
         run_id = self.store.make_run_id(now, uuid.uuid4().hex[:6])
@@ -644,6 +666,7 @@ class MainWindow(QMainWindow):
             if rec.in_envelope else "⚠ Snapped to envelope · placeholder"
         )
         self.hero_status.setVisible(True)
+        self.cloud.set_recommendation(rec, self._pending_target)
         if self.current_run_id:
             self.store.save_recommendation(self.current_run_id, rec)
         self._end_busy("Recommendation ready")
