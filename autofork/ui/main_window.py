@@ -8,6 +8,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QThread, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
+    QComboBox,
     QFileDialog,
     QFrame,
     QGridLayout,
@@ -28,6 +29,7 @@ from PySide6.QtWidgets import (
 
 from autofork.core.envelope import Envelope
 from autofork.core.matrix import MATRIX_COLUMNS
+from autofork.core.model_hybrid import HYBRID_TIER
 from autofork.data.run_store import RunStore
 from autofork.ui.theme import BADGE_STATES, COLORS
 from autofork.ui.widgets.metric_card import MetricCard
@@ -70,7 +72,7 @@ def _step_badge(number: str) -> QLabel:
 class MainWindow(QMainWindow):
     # Signals to invoke worker slots on its own thread (queued).
     request_generate = Signal(object, object, int)
-    request_train = Signal(int)
+    request_train = Signal(str, int, object)
     request_predict = Signal(object)
 
     def __init__(self, run_root: Path) -> None:
@@ -225,6 +227,34 @@ class MainWindow(QMainWindow):
 
         # --- Train & Predict panel — steps 2 & 3, separate from the input group ---
         flow_panel, flow_l = _panel("Train & Predict")
+
+        # Model-tier selector (F3.4 / PRD §7 two-tier table).
+        self.tier_combo = QComboBox()
+        self.tier_combo.addItem("Placeholder (sklearn)", "sklearn-placeholder")
+        self.tier_combo.addItem("Hybrid MLP+CNN (PyTorch)", HYBRID_TIER)
+        tier_label = QLabel("MODEL")
+        tier_label.setObjectName("Eyebrow")
+        flow_l.addWidget(tier_label)
+        flow_l.addWidget(self.tier_combo)
+
+        # Hyperparam row — shown only for the Hybrid tier.
+        self.hp_row_widget = QWidget()
+        hp_row = QHBoxLayout(self.hp_row_widget)
+        hp_row.setContentsMargins(0, 0, 0, 0)
+        hp_row.setSpacing(8)
+        epochs_box = QVBoxLayout(); epochs_box.setSpacing(3)
+        epochs_lbl = QLabel("EPOCHS"); epochs_lbl.setObjectName("Eyebrow")
+        self.epochs_input = QLineEdit("200")
+        epochs_box.addWidget(epochs_lbl); epochs_box.addWidget(self.epochs_input)
+        lr_box = QVBoxLayout(); lr_box.setSpacing(3)
+        lr_lbl = QLabel("LEARNING RATE"); lr_lbl.setObjectName("Eyebrow")
+        self.lr_input = QLineEdit("0.01")
+        lr_box.addWidget(lr_lbl); lr_box.addWidget(self.lr_input)
+        hp_row.addLayout(epochs_box, 1)
+        hp_row.addLayout(lr_box, 1)
+        flow_l.addWidget(self.hp_row_widget)
+        self.hp_row_widget.setVisible(False)
+        self.tier_combo.currentIndexChanged.connect(self._on_tier_changed)
 
         step2_row = QHBoxLayout()
         self.badge_train = _step_badge("2")
@@ -462,9 +492,37 @@ class MainWindow(QMainWindow):
         self._pending_target = target
         self.request_generate.emit(envelope, target, self.seed)
 
+    def _on_tier_changed(self) -> None:
+        self.hp_row_widget.setVisible(self.tier_combo.currentData() == HYBRID_TIER)
+
+    def _read_hyperparams(self) -> dict | None:
+        """Return hyperparams for the Hybrid tier, or {} for sklearn.
+
+        Returns None (and shows an inline error) on invalid input — NFR-4.
+        """
+        if self.tier_combo.currentData() != HYBRID_TIER:
+            return {}
+        try:
+            epochs = int(self.epochs_input.text())
+            lr = float(self.lr_input.text())
+        except ValueError:
+            self.env_error_label.setText("Epochs must be an integer and learning rate a number.")
+            self.env_error_label.setVisible(True)
+            return None
+        if epochs <= 0 or lr <= 0:
+            self.env_error_label.setText("Epochs and learning rate must be greater than zero.")
+            self.env_error_label.setVisible(True)
+            return None
+        return {"epochs": epochs, "lr": lr}
+
     def _on_train(self) -> None:
-        self._set_busy("Training placeholder regressor…")
-        self.request_train.emit(self.seed)
+        hp = self._read_hyperparams()
+        if hp is None:
+            return
+        tier = self.tier_combo.currentData()
+        label = "Hybrid MLP+CNN" if tier == HYBRID_TIER else "placeholder regressor"
+        self._set_busy(f"Training {label}…")
+        self.request_train.emit(tier, self.seed, hp)
 
     def _on_predict(self) -> None:
         self._set_busy("Predicting from target vector…")
