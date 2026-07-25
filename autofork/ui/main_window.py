@@ -368,14 +368,31 @@ class MainWindow(QMainWindow):
         self.hero_status.setVisible(False)
         hero_l.addWidget(self.hero_status)
 
-        # 3D matrix cloud opener (PRD §10 / M6) — the cloud itself lives in a
-        # separate window; enabled once a matrix exists.
-        self.btn_cloud = QPushButton("3D Cloud →")
+        # --- 3D visualization card (PRD §10 / M6) — sibling of the hero; the
+        # cloud itself lives in a separate window, opened from this card.
+        viz_card = QFrame()
+        viz_card.setObjectName("Hero")
+        viz_l = QVBoxLayout(viz_card)
+        viz_l.setContentsMargins(22, 20, 22, 20)
+        viz_l.setSpacing(2)
+        viz_eyebrow = QLabel("3D VISUALIZATION")
+        viz_eyebrow.setObjectName("HeroEyebrow")
+        viz_caption = QLabel("Matrix cloud · angle × load × strain")
+        viz_caption.setObjectName("HeroCaption")
+        viz_l.addWidget(viz_eyebrow)
+        viz_l.addWidget(viz_caption)
+        viz_l.addStretch(1)
+        self.btn_cloud = QPushButton("Open 3D Cloud →")
         self.btn_cloud.setObjectName("HeroButton")
-        self.btn_cloud.setEnabled(False)
+        self.btn_cloud.setEnabled(False)  # needs a generated matrix
         self.btn_cloud.clicked.connect(self._on_open_cloud)
-        hero_l.addWidget(self.btn_cloud)
-        layout.addWidget(hero)
+        viz_l.addWidget(self.btn_cloud)
+
+        top_row = QHBoxLayout()
+        top_row.setSpacing(16)
+        top_row.addWidget(hero, 1)
+        top_row.addWidget(viz_card)
+        layout.addLayout(top_row)
 
         # --- Matrix table (full width) ---
         export_bar = QWidget()
