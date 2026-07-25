@@ -15,15 +15,19 @@ def _demo_matrix(n=6):
     return pd.DataFrame(rows, columns=MATRIX_COLUMNS)
 
 
-def test_cloud_hidden_by_default_and_toggles(qtbot, tmp_path):
+def test_cloud_window_closed_by_default_and_opens_on_button(qtbot, tmp_path):
     w = MainWindow(tmp_path)
     qtbot.addWidget(w)
     try:
-        assert w.cloud_toggle.isChecked() is False
-        assert w.cloud.isVisibleTo(w) is False
-        w.cloud_toggle.setChecked(True)
-        assert w.cloud.isVisibleTo(w) is True
+        assert w.cloud_dialog.isVisible() is False
+        assert w.btn_cloud.isEnabled() is False  # no matrix yet
+        w._pending_target = [float(k) for k in range(10)]
+        w._on_matrix_ready(_demo_matrix(6))
+        assert w.btn_cloud.isEnabled() is True
+        w.btn_cloud.click()
+        assert w.cloud_dialog.isVisible() is True
     finally:
+        w.cloud_dialog.close()
         w.close()
 
 
@@ -31,17 +35,20 @@ def test_cloud_receives_matrix_and_recommendation(qtbot, tmp_path):
     w = MainWindow(tmp_path)
     qtbot.addWidget(w)
     try:
-        w.cloud_toggle.setChecked(True)
         w._pending_target = [float(k) for k in range(10)]
         w._on_matrix_ready(_demo_matrix(6))
         assert w.cloud._df is not None
         rec = Recommendation(angle=70.0, load=40.0, raw_angle=70.0, raw_load=40.0, in_envelope=True)
         w._on_predicted(rec)
         assert w.cloud._rec is rec
+        w._on_open_cloud()
+        assert w.cloud_dialog.isVisible() is True
         w._on_reset()
         assert w.cloud._df is None
-        assert w.cloud_toggle.isChecked() is False
+        assert w.cloud_dialog.isVisible() is False
+        assert w.btn_cloud.isEnabled() is False
     finally:
+        w.cloud_dialog.close()
         w.close()
 
 

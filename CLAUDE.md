@@ -13,10 +13,11 @@ Polish pass (2026-07-25): per-field input validation incl. non-finite rejection
 (NFR-4), non-blocking small-grid advisory (R2), permanent PLACEHOLDER banner (R1).
 See `docs/superpowers/specs/2026-07-25-input-robustness-and-placeholder-ux-design.md`.
 
-3D matrix cloud (2026-07-25): collapsible, off-by-default matplotlib Axes3D panel
-(angle × load × chosen strain channel) with the recommendation highlighted — PRD §10
-row A / M6. Row B (PyVista fork mesh) remains deferred (no CAD asset). See
-`docs/superpowers/specs/2026-07-25-3d-matrix-cloud-design.md`.
+3D matrix cloud (2026-07-25): matplotlib Axes3D view (angle × load × chosen strain
+channel) with the recommendation highlighted — PRD §10 row A / M6. Lives in its own
+non-modal window (`MatrixCloudDialog`), opened via the "3D Cloud →" button on the
+recommendation hero (enabled once a matrix exists). Row B (PyVista fork mesh) remains
+deferred (no CAD asset). See `docs/superpowers/specs/2026-07-25-3d-matrix-cloud-design.md`.
 
 ## What AutoFork Is
 
@@ -70,7 +71,7 @@ autofork/
 ├── ui/
 │   ├── theme.py         # DESIGN.md tokens → global QSS + matplotlib rc + BADGE_STATES
 │   ├── widgets/
-│   │   ├── matrix_cloud_3d.py        # PRD §10/M6: collapsible 3D angle×load×strain cloud
+│   │   ├── matrix_cloud_3d.py        # PRD §10/M6: 3D angle×load×strain cloud + its pop-out window
 │   │   ├── metric_card.py            # training-summary metric tile (R²/MAE)
 │   │   ├── training_charts.py        # matplotlib FigureCanvasQTAgg diagnostics
 │   │   └── training_report_dialog.py # pop-out training report (charts + metrics)

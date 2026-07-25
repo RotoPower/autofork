@@ -139,6 +139,23 @@ def build_qss() -> str:
     QPushButton:focus {{
         border: 2px solid {c['signal_blue']};
     }}
+    /* Outline button that sits on the dark Deep-Slate hero. */
+    QPushButton#HeroButton {{
+        background: rgba(255, 255, 255, 0.08);
+        color: #E2E8F0;
+        border: 1px solid rgba(255, 255, 255, 0.28);
+        border-radius: {RADIUS['md']}px;
+        padding: 8px 16px;
+    }}
+    QPushButton#HeroButton:hover {{
+        background: rgba(255, 255, 255, 0.16);
+        border-color: rgba(255, 255, 255, 0.45);
+    }}
+    QPushButton#HeroButton:disabled {{
+        background: transparent;
+        color: {c['instrument_gray']};
+        border-color: rgba(255, 255, 255, 0.12);
+    }}
     QLineEdit {{
         background: {c['surface']};
         border: 1px solid {c['hairline']};

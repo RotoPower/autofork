@@ -8,7 +8,6 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QThread, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
-    QCheckBox,
     QComboBox,
     QFileDialog,
     QFrame,
@@ -34,7 +33,7 @@ from autofork.core.model_hybrid import HYBRID_TIER
 from autofork.core.strain import TargetError, validate_target
 from autofork.data.run_store import RunStore
 from autofork.ui.theme import BADGE_STATES, COLORS, amber_style
-from autofork.ui.widgets.matrix_cloud_3d import MatrixCloud3D
+from autofork.ui.widgets.matrix_cloud_3d import MatrixCloudDialog
 from autofork.ui.widgets.metric_card import MetricCard
 from autofork.ui.widgets.training_report_dialog import TrainingReportDialog
 from autofork.workers.iteration_worker import IterationWorker
@@ -90,6 +89,8 @@ class MainWindow(QMainWindow):
         self.seed = 42
         self._pending_target: list = []
         self.report_dialog = TrainingReportDialog(self)
+        self.cloud_dialog = MatrixCloudDialog(self)
+        self.cloud = self.cloud_dialog.cloud
 
         self._build_ui()
         self._start_worker()
@@ -366,6 +367,14 @@ class MainWindow(QMainWindow):
         )
         self.hero_status.setVisible(False)
         hero_l.addWidget(self.hero_status)
+
+        # 3D matrix cloud opener (PRD §10 / M6) — the cloud itself lives in a
+        # separate window; enabled once a matrix exists.
+        self.btn_cloud = QPushButton("3D Cloud →")
+        self.btn_cloud.setObjectName("HeroButton")
+        self.btn_cloud.setEnabled(False)
+        self.btn_cloud.clicked.connect(self._on_open_cloud)
+        hero_l.addWidget(self.btn_cloud)
         layout.addWidget(hero)
 
         # --- Matrix table (full width) ---
@@ -418,18 +427,6 @@ class MainWindow(QMainWindow):
         cards_row.addWidget(self.card_mae_load, 1)
         train_l.addLayout(cards_row)
         layout.addWidget(train_panel)
-
-        # --- 3D matrix cloud (PRD §10 / M6) — collapsible, off by default ---
-        self.cloud_toggle = QCheckBox("Show 3D")
-        cloud_panel, cloud_l = _panel("3D Matrix Cloud", trailing=self.cloud_toggle)
-        cloud_sub = QLabel("PLACEHOLDER — strain is a random stub (PRD M5)")
-        cloud_sub.setObjectName("Eyebrow")
-        cloud_l.addWidget(cloud_sub)
-        self.cloud = MatrixCloud3D()
-        self.cloud.setVisible(False)
-        cloud_l.addWidget(self.cloud)
-        self.cloud_toggle.toggled.connect(self._on_toggle_cloud)
-        layout.addWidget(cloud_panel)
 
         return col
 
@@ -585,7 +582,8 @@ class MainWindow(QMainWindow):
     def _on_reset(self) -> None:
         self.table.setRowCount(0)
         self.cloud.clear()
-        self.cloud_toggle.setChecked(False)
+        self.cloud_dialog.close()
+        self.btn_cloud.setEnabled(False)
         self.current_run_id = None
         self.hero_angle_value.setText("—")
         self.hero_load_value.setText("—")
@@ -604,10 +602,10 @@ class MainWindow(QMainWindow):
         self.progress_bar.setValue(0)
         self._refresh_step_badges()
 
-    def _on_toggle_cloud(self, checked: bool) -> None:
-        self.cloud.setVisible(checked)
-        if checked:
-            self.cloud.render_if_needed()
+    def _on_open_cloud(self) -> None:
+        self.cloud_dialog.show()
+        self.cloud_dialog.raise_()
+        self.cloud_dialog.activateWindow()
 
     def _on_open_report(self) -> None:
         self.report_dialog.show()
@@ -639,6 +637,7 @@ class MainWindow(QMainWindow):
         self.btn_predict.setEnabled(False)
         self.btn_export_csv.setEnabled(True)
         self.btn_export_xlsx.setEnabled(True)
+        self.btn_cloud.setEnabled(True)
         self._refresh_step_badges()
 
     def _on_trained(self, metrics: dict, diagnostics) -> None:
