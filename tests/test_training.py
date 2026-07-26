@@ -1,10 +1,13 @@
+import json
 import math
 
 import numpy as np
 import pytest
 
 from autofork.core.training import (
+    AttemptRecord,
     ConvergenceVerdict,
+    TrainingOutcome,
     EarlyStopper,
     EpochUpdate,
     assess_convergence,
@@ -146,3 +149,63 @@ def test_baseline_scores_match_a_mean_predictor():
     assert scores["r2_test"] < 0.1
     expected_mae = float(np.mean(np.abs(y_test[:, 0] - y_train[:, 0].mean())))
     assert scores["mae_angle"] == pytest.approx(expected_mae, rel=1e-6)
+
+
+def make_outcome(**overrides):
+    defaults = dict(
+        model=object(),
+        metrics={"r2_test": 0.94, "mae_angle": 1.2, "mae_load": 0.3},
+        diagnostics=None,
+        verdict=ConvergenceVerdict("converged", 63, True, "Converged at epoch 63."),
+        tier="hybrid-mlp-cnn",
+        hyperparams={"lr": 0.01, "epochs": 200},
+        epochs_run=63,
+        duration_s=2.31,
+        cancelled=False,
+        baseline={"r2_test": -0.02},
+    )
+    defaults.update(overrides)
+    return TrainingOutcome(**defaults)
+
+
+def test_attempt_record_is_built_from_an_outcome():
+    record = AttemptRecord.from_outcome(3, make_outcome())
+    assert record.n == 3
+    assert record.tier == "hybrid-mlp-cnn"
+    assert record.epochs_run == 63
+    assert record.source == "manual"
+    assert record.chosen is False
+
+
+def test_attempt_record_serialises_to_json_safe_types():
+    record = AttemptRecord.from_outcome(1, make_outcome())
+    data = record.to_dict()
+    assert data["verdict"] == {
+        "state": "converged",
+        "stopped_epoch": 63,
+        "beats_baseline": True,
+        "reason": "Converged at epoch 63.",
+    }
+    assert data["metrics"]["r2_test"] == 0.94
+    assert json.dumps(data)
+
+
+def test_attempt_record_carries_the_model_nowhere():
+    """Records are persisted; the fitted model is not part of them."""
+    data = AttemptRecord.from_outcome(1, make_outcome()).to_dict()
+    assert "model" not in data
+    assert "diagnostics" not in data
+
+
+def test_attempt_record_normalises_tuple_hyperparameters():
+    """json.dumps turns tuples into lists; keep to_dict the only conversion point."""
+    outcome = make_outcome(
+        tier="sklearn-placeholder", hyperparams={"hidden_layer_sizes": (64, 32)}
+    )
+    data = AttemptRecord.from_outcome(1, outcome).to_dict()
+    assert data["hyperparams"]["hidden_layer_sizes"] == [64, 32]
+
+
+def test_source_can_be_marked_as_tuned():
+    record = AttemptRecord.from_outcome(2, make_outcome(), source="tuned")
+    assert record.source == "tuned"

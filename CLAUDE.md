@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 F1–F4 core implemented (branch merged 2026-07-22). PySide6 native-Qt app with a
 pure-Python science core, off-thread worker, and file-based per-run persistence.
-147 tests pass. See `docs/superpowers/specs/2026-07-22-autofork-design.md` (design)
+208 tests pass. See `docs/superpowers/specs/2026-07-22-autofork-design.md` (design)
 and `docs/superpowers/plans/2026-07-22-autofork-f1-f4-core.md` (implementation plan).
 
 Polish pass (2026-07-25): per-field input validation incl. non-finite rejection
@@ -25,8 +25,13 @@ measured R² test moved from −0.75 to +0.95. Both tiers report per-epoch progr
 through an `on_epoch` callback and share one validation split, patience, and
 convergence verdict (`core/training.py`); hyperparameters are declared per tier in
 `core/hyperparams.py`. The hybrid tier trains in mini-batches (16.8 s → 2.3 s).
-Phases A–B of `docs/superpowers/specs/2026-07-26-training-studio-design.md`; the
-Studio window itself (phases C–E) is not built yet.
+Phases A–B of `docs/superpowers/specs/2026-07-26-training-studio-design.md`.
+
+Training Studio (2026-07-26): step 2 opens a non-modal cockpit window
+(`TrainingStudioDialog`) running the four-stage workflow — select model → set
+hyperparameters → train → evaluate — with a live loss curve, a Stop button, a
+convergence verdict with baseline gate, and per-run attempt history in
+`run_meta.json`. Automatic hyperparameter tuning (spec phase D) is still deferred.
 
 ## What AutoFork Is
 
@@ -78,14 +83,21 @@ autofork/
 ├── data/
 │   └── run_store.py     # F3.6/NFR-3: per-run folder persistence
 ├── workers/
-│   └── iteration_worker.py  # NFR-1: QThread worker, orchestrates core, emits signals
+│   ├── iteration_worker.py  # NFR-1: sweep + predict
+│   └── training_worker.py   # NFR-1: training, epoch streaming, cancellation
 ├── ui/
 │   ├── theme.py         # DESIGN.md tokens → global QSS + matplotlib rc + BADGE_STATES
 │   ├── widgets/
 │   │   ├── matrix_cloud_3d.py        # PRD §10/M6: 3D angle×load×strain cloud + its pop-out window
 │   │   ├── metric_card.py            # training-summary metric tile (R²/MAE)
 │   │   ├── training_charts.py        # matplotlib FigureCanvasQTAgg diagnostics
-│   │   └── training_report_dialog.py # pop-out training report (charts + metrics)
+│   │   ├── training_report_dialog.py # pop-out training report (charts + metrics)
+│   │   └── training_studio/          # PRD F3.4: 4-stage training cockpit
+│   │       ├── dialog.py             # shell, stage strip, worker wiring
+│   │       ├── model_panel.py        # stages 1-2: tier + schema-driven HP form
+│   │       ├── live_chart.py         # stage 3: loss curve, one point per epoch
+│   │       ├── verdict_banner.py     # stage 4: verdict + baseline gate
+│   │       └── attempt_table.py      # attempt history
 │   └── main_window.py   # F1–F4 layout + worker wiring + CSV/Excel export
 ├── app.py               # QApplication bootstrap
 └── __main__.py          # entry point (poetry run autofork)
@@ -167,6 +179,7 @@ of it.
 - **Matrix row** (F3.3): `index, angle, load, SG1…SG10` (pandas DataFrame; `MATRIX_COLUMNS`
   in `core/matrix.py`).
 - **`run_meta.json`**: `run_id, created_at, envelope, target, seed, matrix_rows, model_tier,
-  trained, metrics, recommendation`.
+  trained, metrics, recommendation, attempts`. `attempts` is the Studio's per-run training
+  history; the chosen attempt also fills `metrics` and `model_tier`, so older runs stay readable.
 - **Recommendation**: `angle, load` (snapped), `raw_angle, raw_load` (pre-snap), `in_envelope`.
 - Envelope snap tie-break: on an exact tie between two increments, snap **down** (toward min).

@@ -3,7 +3,6 @@ import pandas as pd
 import pytest
 from autofork.core.diagnostics import Diagnostics
 from autofork.core.matrix import MATRIX_COLUMNS
-from autofork.core.model_hybrid import HYBRID_TIER
 from autofork.core.recommend import Recommendation
 from autofork.ui.main_window import MainWindow
 from autofork.ui.widgets.metric_card import MetricCard
@@ -52,32 +51,35 @@ def test_cloud_receives_matrix_and_recommendation(qtbot, tmp_path):
         w.close()
 
 
-def test_tier_dropdown_toggles_hyperparam_row(qtbot, tmp_path):
-    w = MainWindow(tmp_path)
-    qtbot.addWidget(w)
+def test_step_two_opens_the_studio(qtbot, tmp_path):
+    window = MainWindow(tmp_path)
+    qtbot.addWidget(window)
     try:
-        assert w.hp_row_widget.isVisibleTo(w) is False
-        idx = w.tier_combo.findData(HYBRID_TIER)
-        w.tier_combo.setCurrentIndex(idx)
-        assert w.hp_row_widget.isVisibleTo(w) is True
+        assert "Studio" in window.btn_train.text()
+        assert not hasattr(window, "tier_combo")
+        assert not hasattr(window, "hp_row_widget")
     finally:
-        w.close()
+        window.close()
 
 
-def test_invalid_hyperparams_do_not_dispatch(qtbot, tmp_path):
-    w = MainWindow(tmp_path)
-    qtbot.addWidget(w)
+def test_studio_button_is_gated_on_a_matrix(qtbot, tmp_path):
+    window = MainWindow(tmp_path)
+    qtbot.addWidget(window)
     try:
-        idx = w.tier_combo.findData(HYBRID_TIER)
-        w.tier_combo.setCurrentIndex(idx)
-        w.epochs_input.setText("0")   # invalid: epochs must be > 0
-        dispatched = []
-        w.request_train.connect(lambda *a: dispatched.append(a))
-        w._on_train()
-        assert dispatched == []
-        assert w.env_error_label.isVisibleTo(w) is True
+        assert window.btn_train.isEnabled() is False
     finally:
-        w.close()
+        window.close()
+
+
+def test_placeholder_banner_no_longer_calls_the_strain_random(qtbot, tmp_path):
+    """Phase A replaced the uniform-random stub with a synthetic rosette."""
+    window = MainWindow(tmp_path)
+    qtbot.addWidget(window)
+    try:
+        assert "random stub" not in window.placeholder_banner.text()
+        assert "synthetic stub" in window.placeholder_banner.text()
+    finally:
+        window.close()
 
 
 def test_metric_card_sets_value(qtbot):

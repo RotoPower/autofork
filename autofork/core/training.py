@@ -151,3 +151,75 @@ def baseline_scores(X_train, y_train, X_test, y_test) -> dict:
         "mae_angle": float(mean_absolute_error(y_test[:, 0], predicted[:, 0])),
         "mae_load": float(mean_absolute_error(y_test[:, 1], predicted[:, 1])),
     }
+
+
+@dataclass
+class TrainingOutcome:
+    """Everything one finished training run produced.
+
+    `model` and `diagnostics` are live objects for the UI to use; they are
+    deliberately absent from the persisted AttemptRecord.
+    """
+
+    model: object
+    metrics: dict
+    diagnostics: object
+    verdict: ConvergenceVerdict
+    tier: str
+    hyperparams: dict
+    epochs_run: int
+    duration_s: float
+    cancelled: bool
+    baseline: dict
+
+
+@dataclass(frozen=True)
+class AttemptRecord:
+    """One row of the Studio's attempt history, and one entry in run_meta.json."""
+
+    n: int
+    tier: str
+    hyperparams: dict
+    metrics: dict
+    verdict: ConvergenceVerdict
+    epochs_run: int
+    duration_s: float
+    source: str = "manual"
+    chosen: bool = False
+
+    @classmethod
+    def from_outcome(
+        cls, n: int, outcome: TrainingOutcome, source: str = "manual"
+    ) -> "AttemptRecord":
+        return cls(
+            n=n,
+            tier=outcome.tier,
+            hyperparams=dict(outcome.hyperparams),
+            metrics=dict(outcome.metrics),
+            verdict=outcome.verdict,
+            epochs_run=outcome.epochs_run,
+            duration_s=outcome.duration_s,
+            source=source,
+        )
+
+    def to_dict(self) -> dict:
+        """JSON-safe form. Tuples become lists here and nowhere else."""
+        return {
+            "n": self.n,
+            "tier": self.tier,
+            "hyperparams": {
+                key: list(value) if isinstance(value, tuple) else value
+                for key, value in self.hyperparams.items()
+            },
+            "metrics": dict(self.metrics),
+            "verdict": {
+                "state": self.verdict.state,
+                "stopped_epoch": self.verdict.stopped_epoch,
+                "beats_baseline": self.verdict.beats_baseline,
+                "reason": self.verdict.reason,
+            },
+            "epochs_run": self.epochs_run,
+            "duration_s": round(self.duration_s, 3),
+            "source": self.source,
+            "chosen": self.chosen,
+        }
