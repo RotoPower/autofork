@@ -51,7 +51,7 @@ loop built on top of it would iterate forever over noise.
 Unchanged from `CLAUDE.md`: no hardware communication, no calibration. Also
 explicitly **not** in scope: MLflow / Weights & Biases / TensorBoard / SwanLab /
 Optuna. Each adds a service or a tracking store beside the existing `runs/`
-folder; per-run attempt history (§6) covers the stated need. Cross-run comparison,
+folder; per-run attempt history (section 6) covers the stated need. Cross-run comparison,
 if ever wanted, is a separate feature built on `run_meta.json`.
 
 ---
@@ -102,7 +102,7 @@ so every gauge reads below its target and the target vector sits *above* the swe
 range. The recommendation then lands outside the envelope and F4 snaps it to the
 edge with `in_envelope=False` — the existing, correct behaviour for "your target
 is not achievable within this envelope". No new handling is needed; the case is
-listed in §7 so it is not mistaken for a bug during implementation.
+listed in section 7 so it is not mistaken for a bug during implementation.
 
 **Invariants preserved:** the signature is untouched; `rng` drives only the noise,
 so NFR-2 (same envelope + target + seed → same matrix) still holds; the output is
@@ -115,7 +115,7 @@ physics, not bench data. At M5 the body is replaced again with no other change.
 | Tier | Change |
 |---|---|
 | `hybrid-mlp-cnn` | mini-batch loop (default `batch_size=32`) instead of full-batch; `ReduceLROnPlateau` scheduler; existing early stopping **reported** instead of silent |
-| `sklearn-placeholder` | outer chunked loop replaces the `max_iter=1000` burn (see §3) |
+| `sklearn-placeholder` | outer chunked loop replaces the `max_iter=1000` burn (see section 3) |
 
 With 651 rows and `batch_size=32`, 200 epochs go from 200 gradient updates to
 roughly 3 200.
@@ -125,11 +125,11 @@ fraction (0.15) before fitting, compute validation loss each epoch, and stop aft
 `patience=20` epochs without improvement, restoring the best weights. sklearn's
 own `early_stopping=True` is deliberately **not** used: it re-splits and resets its
 patience counter on every `fit()` call, which is meaningless under the chunked
-warm-start loop §3 needs for live progress. Owning the split also means one
+warm-start loop section 3 needs for live progress. Owning the split also means one
 validation series feeds `assess_convergence` for both tiers, rather than two
 differently-defined notions of "converged".
 
-**Acceptance criterion:** on the 31 × 21 = 651 row grid with the §1 strain
+**Acceptance criterion:** on the 31 × 21 = 651 row grid with the section 1 strain
 function, `hybrid-mlp-cnn` reaches R² test ≥ 0.9 in ≤ 3 s wall clock
 (baseline today: 16.8 s at R² −0.35). Asserted in tests as a regression guard.
 
@@ -199,7 +199,7 @@ the model's R² test exceeding it.
 
 The baseline gate is what keeps the loop honest: if the model cannot beat guessing
 the mean, the Studio reports **"no learnable signal in this matrix"** instead of
-inviting another round of tuning. It guards against a regression in the §1 strain
+inviting another round of tuning. It guards against a regression in the section 1 strain
 function today, and against genuinely noisy bench data at M5.
 
 ### New — `autofork/core/hyperparams.py`
@@ -392,7 +392,7 @@ for the chosen attempt, so `save_training()` is unchanged.
   `"stopped by user"` reason. Not an error.
 - **Envelope load far below `LOAD_REF`** — the target is unreachable within the
   sweep; the recommendation snaps to the envelope edge with `in_envelope=False`,
-  which the hero already reports. Expected behaviour, not an error (see §1).
+  which the hero already reports. Expected behaviour, not an error (see section 1).
 - **Degenerate matrix** (fewer rows than a split allows) — `split_matrix` already
   handles small inputs; below 5 rows the Studio refuses with a clear message
   rather than training on a 1-row test set.
@@ -416,7 +416,7 @@ The heavy logic is pure Python and tested without Qt:
   `False` stops early and keeps the best weights; `on_epoch=None` still works.
 - `test_tuning.py` — `quick_tune` respects the ladder's epoch budget, is
   reproducible under a seed, and honours `should_stop`.
-- `test_performance.py` — the §2 acceptance criterion, as a regression guard.
+- `test_performance.py` — the section 2 acceptance criterion, as a regression guard.
 - `test_training_studio.py` (pytest-qt, Agg backend from `conftest.py`) — stage
   strip gating, the chart gaining one point per `epoch` signal, Stop leaving the
   window responsive, and "Use this model" enabling Predict in the main window.
@@ -429,11 +429,11 @@ verifiable.
 
 | Phase | Contents | Verifiable by |
 |---|---|---|
-| A | §1 synthetic strain | R² turns positive with the *existing* Train button — no UI work needed to see it |
-| B | §2 fast loops + §3 `on_epoch`, `core/training.py`, `core/hyperparams.py` | the §2 acceptance criterion and the pure-core tests |
-| C | §4 `TrainingWorker` + §5 Studio (manual loop only) | the four stages, retrain, and Stop all work end to end |
-| D | §3 `core/tuning.py` + the tuning entry points and cost estimate | tuning tests, then the amber advisory above 60 s |
-| E | §6 attempt persistence | `run_meta.json` round-trip |
+| A | Section 1 synthetic strain | R² turns positive with the *existing* Train button — no UI work needed to see it |
+| B | Section 2 fast loops + section 3 `on_epoch`, `core/training.py`, `core/hyperparams.py` | the section 2 acceptance criterion and the pure-core tests |
+| C | Section 4 `TrainingWorker` + section 5 Studio (manual loop only) | the four stages, retrain, and Stop all work end to end |
+| D | Section 3 `core/tuning.py` + the tuning entry points and cost estimate | tuning tests, then the amber advisory above 60 s |
+| E | Section 6 attempt persistence | `run_meta.json` round-trip |
 
 Phase A is worth landing first on its own: it is a single function body, and it is
 what makes every later phase observable.
@@ -444,7 +444,7 @@ what makes every later phase observable.
 - No Bayesian optimisation; successive halving is enough at this data scale.
 - No model export beyond the existing per-run artifact.
 - No "continue training from the previous attempt" — a fresh run at adjusted
-  hyperparameters is cheap once §2 lands, and warm-restart semantics would
+  hyperparameters is cheap once section 2 lands, and warm-restart semantics would
   complicate the attempt record for little gain.
 
 ## 11. Dependencies
