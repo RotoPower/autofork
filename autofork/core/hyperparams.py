@@ -128,3 +128,54 @@ def validate_hyperparams(tier: str, values: dict) -> dict:
         else spec.default
         for spec in specs
     }
+
+
+# Which hyperparameter plays which role per tier, so suggest_next() can adjust
+# "the learning rate" without knowing each tier's naming.
+TIER_ROLES: dict[str, dict[str, str]] = {
+    SKLEARN_TIER: {"lr": "learning_rate_init", "epochs": "max_iter"},
+    HYBRID_TIER: {"lr": "lr", "epochs": "epochs"},
+}
+
+# Verdict -> adjustment. Values are (role, multiplier, label).
+_ADJUSTMENTS: dict[str, tuple[str, float, str]] = {
+    "still_improving": ("epochs", 2.0, "Increase epochs"),
+    "plateau": ("lr", 1 / 3, "Lower learning rate"),
+    "diverging": ("lr", 0.1, "Lower learning rate"),
+}
+
+
+@dataclass(frozen=True)
+class Suggestion:
+    """A one-click adjustment offered after a disappointing run."""
+
+    label: str
+    values: dict
+
+
+def suggest_next(verdict, tier: str, hyperparams: dict) -> Suggestion | None:
+    """Propose hyperparameters to retry with, or None when retrying is not the answer.
+
+    A converged run needs no suggestion: either it beat the baseline and the
+    engineer should accept it, or it did not and no hyperparameter will help —
+    that is a data problem, and the banner says so.
+    """
+    adjustment = _ADJUSTMENTS.get(verdict.state)
+    if adjustment is None:
+        return None
+    role, multiplier, label = adjustment
+
+    name = TIER_ROLES[tier][role]
+    spec = {s.name: s for s in specs_for(tier)}[name]
+    current = dict(validate_hyperparams(tier, hyperparams))
+
+    scaled = current[name] * multiplier
+    if spec.kind == "int":
+        scaled = int(round(scaled))
+    if spec.low is not None:
+        scaled = max(spec.low, scaled)
+    if spec.high is not None:
+        scaled = min(spec.high, scaled)
+
+    current[name] = int(scaled) if spec.kind == "int" else float(scaled)
+    return Suggestion(label=label, values=current)
