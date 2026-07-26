@@ -1,7 +1,11 @@
 """F3.2 — strain generator (SEAM #1).
 
-Currently a random stub: per gauge k, a value in [0, target[k]]. This is the
-single place real bench measurements will replace the stub later (PRD M5).
+A synthetic strain rosette: the 10 gauges sit at different positions around the
+tube, so each has its own axial sensitivity, bending sensitivity, and angular
+phase. This is invented physics, not bench data — everything downstream stays
+labelled PLACEHOLDER — but unlike the previous uniform-random stub it makes
+(angle, load) recoverable from the gauge pattern, so a regressor can converge.
+This is the single place real bench measurements replace the stub (PRD M5).
 Nothing else in F3 changes when this function's body is swapped.
 """
 from __future__ import annotations
@@ -12,6 +16,15 @@ import numbers
 import numpy as np
 
 N_GAUGES = 10
+
+# Reference load at which a gauge reads its target value (l == 1).
+LOAD_REF = 10.0
+# Multiplicative measurement noise, 2 %.
+NOISE_FRAC = 0.02
+# Per-gauge bending share. All < 0.5, which keeps shape_k > 0 without clamping.
+GAUGE_BEND = tuple(0.15 + 0.30 * k / (N_GAUGES - 1) for k in range(N_GAUGES))
+# Per-gauge angular position around the tube.
+GAUGE_PHASE = tuple(2.0 * math.pi * k / N_GAUGES for k in range(N_GAUGES))
 
 
 class TargetError(ValueError):
@@ -41,5 +54,17 @@ def validate_target(target: list[float]) -> None:
 def generate_strain(
     angle: float, load: float, target: list[float], rng: np.random.Generator
 ) -> list[float]:
-    """Return SG1..SG10 for one (angle, load) node. STUB: uniform [0, target[k]]."""
-    return [float(rng.uniform(0.0, target[k])) for k in range(N_GAUGES)]
+    """Return SG1..SG10 for one (angle, load) node. STUB: synthetic rosette."""
+    load_ratio = load / LOAD_REF
+    theta = math.radians(angle)
+    readings: list[float] = []
+    for k in range(N_GAUGES):
+        bend = GAUGE_BEND[k]
+        shape = (1.0 - bend) * load_ratio + bend * load_ratio * math.sin(
+            theta + GAUGE_PHASE[k]
+        )
+        noise = 1.0 + NOISE_FRAC * float(rng.standard_normal())
+        # max() is a numerical floor for an absurd noise draw, not a structural
+        # clamp: shape is positive by construction because every bend < 0.5.
+        readings.append(max(0.0, float(target[k] * shape * noise)))
+    return readings
