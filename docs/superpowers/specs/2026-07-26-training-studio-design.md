@@ -114,11 +114,24 @@ physics, not bench data. At M5 the body is replaced again with no other change.
 
 | Tier | Change |
 |---|---|
-| `hybrid-mlp-cnn` | mini-batch loop (default `batch_size=32`) instead of full-batch; `ReduceLROnPlateau` scheduler; existing early stopping **reported** instead of silent |
+| `hybrid-mlp-cnn` | mini-batch loop (default `batch_size=64`, see below) instead of full-batch; `ReduceLROnPlateau` scheduler; existing early stopping **reported** instead of silent |
 | `sklearn-placeholder` | outer chunked loop replaces the `max_iter=1000` burn (see section 3) |
 
-With 651 rows and `batch_size=32`, 200 epochs go from 200 gradient updates to
-roughly 3 200.
+**Batch size default is 64, chosen by measurement, not intuition.** Mini-batching
+makes each epoch *more* expensive (many small steps instead of one large one);
+what pays for it is early stopping firing far sooner. Prototyped on the 651-row
+grid with the section 1 strain function:
+
+| `batch_size` | stopped at epoch | fit time | R² test |
+|---|---|---|---|
+| 16 | 70 | 7.67 s | +0.9622 |
+| 32 | 85 | 4.74 s | +0.9656 |
+| **64** | 80 | **2.28 s** | **+0.9644** |
+| 128 | 80 | 1.26 s | +0.9616 |
+
+Accuracy is flat across the range while wall clock varies 6×, so the default is
+picked purely on speed. 64 rather than 128 keeps a margin of smaller, noisier
+updates, which generalises better once real bench data arrives at M5.
 
 **Early stopping is ours, uniformly, for both tiers.** We hold out a validation
 fraction (0.15) before fitting, compute validation loss each epoch, and stop after
@@ -130,8 +143,12 @@ validation series feeds `assess_convergence` for both tiers, rather than two
 differently-defined notions of "converged".
 
 **Acceptance criterion:** on the 31 × 21 = 651 row grid with the section 1 strain
-function, `hybrid-mlp-cnn` reaches R² test ≥ 0.9 in ≤ 3 s wall clock
-(baseline today: 16.8 s at R² −0.35). Asserted in tests as a regression guard.
+function, `hybrid-mlp-cnn` at default hyperparameters reaches **R² test ≥ 0.9**
+(measured 0.9644; baseline today −0.35) with a fit time **under 8 s** (measured
+2.28 s; baseline today 16.8 s). The time ceiling is deliberately loose rather than
+set at the measured 2.28 s: it is a regression guard against a return to
+full-batch, and a tight bound would turn into a flaky failure on slower hardware.
+R² is the criterion that must hold precisely.
 
 ## 3. Core contract — per-epoch callback
 
@@ -186,12 +203,18 @@ is a pure function over the `EpochUpdate` list, so every verdict is unit-testabl
 without training anything. Rules, evaluated in order against the validation-loss
 series (falling back to train loss when there is no validation split):
 
-| State | Rule |
-|---|---|
-| `diverging` | any non-finite loss, **or** final loss > 1.5 × minimum loss |
-| `converged` | stopped before `max_epochs` (patience exhausted) **and** best loss ≤ 0.5 × first-epoch loss |
-| `plateau` | ran to `max_epochs` **and** relative improvement across the last 20 % of epochs < 1 % |
-| `still_improving` | ran to `max_epochs` **and** last-window improvement ≥ 1 % |
+| Order | State | Rule |
+|---|---|---|
+| 1 | `diverging` | any non-finite loss, **or** final loss > 1.5 × minimum loss |
+| 2 | `converged` | stopped early **and** best loss ≤ 0.5 × first-epoch loss |
+| 3 | `plateau` | stopped early **and** best loss > 0.5 × first-epoch loss |
+| 4 | `still_improving` | ran to the limit **and** trailing-window improvement ≥ 1 % |
+| 5 | `plateau` | ran to the limit **and** trailing-window improvement < 1 % |
+
+"Stopped early" means `history[-1].epoch < max_epochs` — compared on the **epoch
+number**, not on `len(history)`, because the sklearn tier reports once per 5-epoch
+chunk (section 3) and so has fewer entries than epochs. The trailing window is the
+last 20 % of history entries.
 
 `baseline_scores(X_train, y_train, X_test, y_test) -> dict` fits
 `DummyRegressor(strategy="mean")` and returns its R² / MAE. `beats_baseline` is
@@ -225,7 +248,7 @@ HYPERPARAM_SCHEMA: dict[str, tuple[HyperparamSpec, ...]]
 | Tier | Hyperparameters |
 |---|---|
 | `sklearn-placeholder` | `hidden_layer_sizes` (choice: 32×16, 64×32, 128×64), `learning_rate_init` (log 1e-4 … 1e-1, default 1e-3), `alpha` (log 1e-5 … 1e-1, default 1e-4), `max_iter` (int 200 … 2000, default 1000) |
-| `hybrid-mlp-cnn` | `lr` (log 1e-4 … 1e-1, default 1e-2), `epochs` (int 50 … 500, default 200), `batch_size` (choice 16/32/64/128, default 32), `weight_decay` (log 1e-6 … 1e-2, default 1e-5) |
+| `hybrid-mlp-cnn` | `lr` (log 1e-4 … 1e-1, default 1e-2), `epochs` (int 50 … 500, default 200), `batch_size` (choice 16/32/64/128, default 64), `weight_decay` (log 1e-6 … 1e-2, default 1e-5) |
 
 Values are validated against the schema before reaching `make_regressor`, so an
 out-of-range entry is reported per field in the Studio (NFR-4 style) rather than
