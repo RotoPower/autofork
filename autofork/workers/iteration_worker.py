@@ -48,6 +48,11 @@ class IterationWorker(QObject):
         except Exception as exc:  # noqa: BLE001 - report, never crash the UI
             self.failed.emit(str(exc), "")
 
+    @Slot(object)
+    def set_model(self, model) -> None:
+        """Adopt the model the Training Studio produced, so Predict can run."""
+        self._model = model
+
     @Slot(str, int, object)
     def train(self, tier: str, seed: int, hyperparams: dict) -> None:
         try:
