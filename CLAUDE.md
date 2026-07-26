@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 F1–F4 core implemented (branch merged 2026-07-22). PySide6 native-Qt app with a
 pure-Python science core, off-thread worker, and file-based per-run persistence.
-208 tests pass. See `docs/superpowers/specs/2026-07-22-autofork-design.md` (design)
+269 tests pass. See `docs/superpowers/specs/2026-07-22-autofork-design.md` (design)
 and `docs/superpowers/plans/2026-07-22-autofork-f1-f4-core.md` (implementation plan).
 
 Polish pass (2026-07-25): per-field input validation incl. non-finite rejection
@@ -31,7 +31,20 @@ Training Studio (2026-07-26): step 2 opens a non-modal cockpit window
 (`TrainingStudioDialog`) running the four-stage workflow — select model → set
 hyperparameters → train → evaluate — with a live loss curve, a Stop button, a
 convergence verdict with baseline gate, and per-run attempt history in
-`run_meta.json`. Automatic hyperparameter tuning (spec phase D) is still deferred.
+`run_meta.json`.
+
+Auto-tune (2026-07-26, spec phase D): `core/tuning.py` runs a budgeted search —
+Optuna's TPE sampler choosing configurations, our successive-halving ladder
+spending the budget (12 configs × 25 epochs → 4 × 50 → 2 × 100 ≈ 700
+epoch-units). Reached from the hyperparameter panel or from the verdict banner's
+plateau advice; it fills stage 2 and reports its top configurations, then the
+engineer presses Train, so the attempt is recorded with `source: "tuned"`. The
+cost estimate multiplies the 700 epoch-units by a seconds-per-epoch measured on
+this machine (a 5-epoch probe before the first attempt, that attempt afterwards);
+only above 60 s does the row turn amber and ask for a confirming second click.
+Optuna is driven through **ask-and-tell** — never `study.optimize()`, never a
+pruner — so the epoch budget stays deterministic (NFR-2), knowable in advance for
+the estimate, and cancellable through `on_epoch`.
 
 ## What AutoFork Is
 
@@ -78,6 +91,7 @@ autofork/
 │   ├── model_hybrid.py  # F3.4/M6: HybridMLPCNN (PyTorch) — CNN(2×5)+MLP → (angle,load)
 │   ├── training.py      # epoch contract (on_epoch), convergence verdict, baseline gate
 │   ├── hyperparams.py   # per-tier hyperparameter schema + validation (NFR-4)
+│   ├── tuning.py        # phase D: Optuna TPE + successive halving + cost estimate
 │   ├── recommend.py     # F3.5/F4: predict, snap, envelope check
 │   └── diagnostics.py   # F4.2: metrics (R²/MAE/RMSE) + plot data
 ├── data/
@@ -145,7 +159,7 @@ Swapping either must NOT touch the sweep/matrix/worker/UI code.
 |---|---|
 | GUI | `pyside6` (native Qt Widgets, no WebEngine) |
 | Numerics | `numpy`, `pandas`, `scipy` |
-| ML | `scikit-learn`, `joblib` (placeholder tier); `torch` (Hybrid MLP+CNN tier, M6) |
+| ML | `scikit-learn`, `joblib` (placeholder tier); `torch` (Hybrid MLP+CNN tier, M6); `optuna` (TPE sampler behind Auto-tune, phase D) |
 | Charts | `matplotlib` (FigureCanvasQTAgg) |
 | Export | `openpyxl` (Excel) |
 | Dev | `pytest`, `pytest-qt` |
@@ -155,15 +169,18 @@ Fonts: Inter / JetBrains Mono (free fallbacks for DESIGN.md's Geist / Geist Mono
 
 ### Commands
 
-Poetry is invoked via `python -m poetry` in this environment (the on-PATH `poetry.exe`
-points at a removed Python 3.11; Poetry 2.4.1 is installed under Python 3.12).
+Use the **on-PATH `poetry`** (`/d/poetry/bin/poetry`, Poetry 2.4.1 — verified working
+2026-07-26). `python -m poetry` fails for *every* subcommand with `No module named
+poetry.__main__`, so do not use that form; an earlier note here recommending it, and
+claiming the on-PATH binary was broken, was wrong.
 
-- `python -m poetry install` — install deps
-- `python -m poetry run autofork` — launch the app
+- `poetry install` — install deps
+- `poetry add <pkg>` — add a dependency (updates `pyproject.toml` and `poetry.lock`)
+- `poetry run autofork` — launch the app
 - `./.venv/Scripts/python.exe -m pytest` — run tests (single: `... -m pytest tests/test_x.py::test_name`)
 
-> `python -m poetry run pytest` currently fails here with `No module named
-> poetry.__main__`; call the venv interpreter directly as shown above.
+> Call the venv interpreter directly for tests: it is the fastest path and avoids
+> Poetry's environment resolution on every run.
 
 ### Testing note (Windows / PySide6 + pandas)
 

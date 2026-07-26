@@ -23,9 +23,14 @@ _TONE = {
     "diverging": "amber",
 }
 
+# Verdicts where a search beats a guess. Not divergence: that has one known
+# cause and one known fix, so a ladder would burn 700 epochs to rediscover it.
+_TUNABLE_STATES = frozenset({"plateau"})
+
 
 class VerdictBanner(QWidget):
     suggestion_accepted = Signal(object)
+    tune_requested = Signal()
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -41,6 +46,10 @@ class VerdictBanner(QWidget):
         self.button.clicked.connect(self._on_clicked)
         self.button.setVisible(False)
 
+        self.btn_tune = QPushButton("Auto-tune")
+        self.btn_tune.clicked.connect(self.tune_requested.emit)
+        self.btn_tune.setVisible(False)
+
         row = QHBoxLayout()
         text = QVBoxLayout()
         text.setSpacing(2)
@@ -48,6 +57,7 @@ class VerdictBanner(QWidget):
         text.addWidget(self.detail)
         row.addLayout(text, 1)
         row.addWidget(self.button)
+        row.addWidget(self.btn_tune)
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -63,6 +73,10 @@ class VerdictBanner(QWidget):
         # window is not on screen, which says nothing about this button.
         return not self.button.isHidden()
 
+    @property
+    def tune_visible(self) -> bool:
+        return not self.btn_tune.isHidden()
+
     def set_verdict(self, verdict, suggestion) -> None:
         self._suggestion = suggestion
         if not verdict.beats_baseline:
@@ -72,6 +86,7 @@ class VerdictBanner(QWidget):
                 f"font-weight:600; color:{COLORS['amber']};"
             )
             self.button.setVisible(False)
+            self.btn_tune.setVisible(False)
             return
 
         self.headline.setText(verdict.reason)
@@ -83,6 +98,8 @@ class VerdictBanner(QWidget):
             _TONE.get(verdict.state, "signal_blue"), COLORS["signal_blue"]
         )
         self.headline.setStyleSheet(f"font-weight:600; color:{tone};")
+
+        self.btn_tune.setVisible(verdict.state in _TUNABLE_STATES)
 
         if suggestion is None:
             self.button.setVisible(False)
@@ -96,6 +113,7 @@ class VerdictBanner(QWidget):
         self.headline.setStyleSheet("font-weight:600;")
         self.detail.setText("")
         self.button.setVisible(False)
+        self.btn_tune.setVisible(False)
 
     def _on_clicked(self) -> None:
         if self._suggestion is not None:

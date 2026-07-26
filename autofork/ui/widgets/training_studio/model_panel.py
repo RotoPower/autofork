@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QLabel,
     QLineEdit,
+    QPushButton,
     QVBoxLayout,
     QWidget,
 )
@@ -22,6 +23,7 @@ from autofork.core.hyperparams import (
     specs_for,
     validate_hyperparams,
 )
+from autofork.core.tuning import TUNE_CONFIGS, WARN_SECONDS, estimate_seconds
 from autofork.ui.theme import COLORS
 
 TIER_LABELS = {
@@ -32,10 +34,13 @@ TIER_LABELS = {
 
 class ModelPanel(QWidget):
     tier_changed = Signal(str)
+    tune_requested = Signal()
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self.editors: dict[str, QWidget] = {}
+        self._rate: float | None = None
+        self._armed = False
 
         self.tier_combo = QComboBox()
         for tier in HYPERPARAM_SCHEMA:
@@ -51,6 +56,12 @@ class ModelPanel(QWidget):
         self.error_label.setStyleSheet(f"color:{COLORS['amber']}; font-size:11px;")
         self.error_label.setVisible(False)
 
+        self.btn_tune = QPushButton("Auto-tune")
+        self.btn_tune.clicked.connect(self._on_tune_clicked)
+        self.estimate_label = QLabel("")
+        self.estimate_label.setObjectName("Eyebrow")
+        self.estimate_label.setWordWrap(True)
+
         model_label = QLabel("MODEL")
         model_label.setObjectName("Eyebrow")
         hp_label = QLabel("HYPERPARAMETERS")
@@ -63,9 +74,12 @@ class ModelPanel(QWidget):
         layout.addWidget(self.tier_combo)
         layout.addWidget(hp_label)
         layout.addWidget(self.form_host)
+        layout.addWidget(self.btn_tune)
+        layout.addWidget(self.estimate_label)
         layout.addWidget(self.error_label)
 
         self._build_form()
+        self._refresh_estimate()
 
     @property
     def tier(self) -> str:
@@ -122,6 +136,50 @@ class ModelPanel(QWidget):
     def set_enabled_inputs(self, enabled: bool) -> None:
         self.tier_combo.setEnabled(enabled)
         self.form_host.setEnabled(enabled)
+        self.btn_tune.setEnabled(enabled)
+
+    @property
+    def tune_armed(self) -> bool:
+        """True when a long search is waiting for its confirming second click."""
+        return self._armed
+
+    def set_rate(self, seconds_per_epoch: float | None) -> None:
+        """Record a measured seconds-per-epoch and redraw the cost estimate."""
+        self._rate = seconds_per_epoch
+        self._disarm()
+        self._refresh_estimate()
+
+    def _disarm(self) -> None:
+        self._armed = False
+        self.btn_tune.setText("Auto-tune")
+
+    def _refresh_estimate(self) -> None:
+        if self._rate is None:
+            self.estimate_label.setText(f"{TUNE_CONFIGS} configs · estimating…")
+            self.estimate_label.setStyleSheet(f"color:{COLORS['signal_blue']};")
+            return
+        seconds = estimate_seconds(self._rate, TUNE_CONFIGS)
+        text = f"{TUNE_CONFIGS} configs · ≈ {seconds:.0f} s"
+        if seconds > WARN_SECONDS:
+            # A warning that fires on a 12-second job trains engineers to
+            # ignore it, so it only appears once the measured cost earns it.
+            self.estimate_label.setText(f"{text} · long run, click twice")
+            self.estimate_label.setStyleSheet(f"color:{COLORS['amber']};")
+        else:
+            self.estimate_label.setText(text)
+            self.estimate_label.setStyleSheet(f"color:{COLORS['signal_blue']};")
+
+    def _on_tune_clicked(self) -> None:
+        long_run = (
+            self._rate is not None
+            and estimate_seconds(self._rate, TUNE_CONFIGS) > WARN_SECONDS
+        )
+        if long_run and not self._armed:
+            self._armed = True
+            self.btn_tune.setText("Auto-tune — confirm")
+            return
+        self._disarm()
+        self.tune_requested.emit()
 
     @staticmethod
     def _format(spec, value) -> str:

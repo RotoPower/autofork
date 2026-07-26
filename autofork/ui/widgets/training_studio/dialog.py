@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 
 from autofork.core.hyperparams import HyperparamError, suggest_next
 from autofork.core.training import AttemptRecord
+from autofork.core.tuning import TUNE_CONFIGS, format_trial, top_trials
 from autofork.ui.theme import BADGE_STATES, amber_style
 from autofork.ui.widgets.training_studio.attempt_table import AttemptTable
 from autofork.ui.widgets.training_studio.live_chart import LiveLossChart
@@ -41,6 +42,8 @@ def _badge(text: str) -> QLabel:
 
 class TrainingStudioDialog(QDialog):
     request_train = Signal(object, str, int, object)
+    request_tune = Signal(object, str, int, int)
+    request_probe = Signal(object, str, int)
     model_accepted = Signal(object)  # TrainingOutcome
 
     def __init__(self, parent=None) -> None:
@@ -53,6 +56,13 @@ class TrainingStudioDialog(QDialog):
         self._attempt_count = 0
         self._last_outcome = None
         self._training = False
+        self._next_source = "manual"
+        self._last_record = None
+        self._last_tuning = None
+        self._probed = False
+        # Instance-level so tests can shrink the ladder; the ladder's own shape
+        # is covered by tests/test_tuning.py, not by driving the whole window.
+        self.tune_configs = TUNE_CONFIGS
 
         self._build_ui()
         self._start_worker()
@@ -84,10 +94,15 @@ class TrainingStudioDialog(QDialog):
         self.btn_stop.setEnabled(False)
         self.btn_stop.clicked.connect(self._on_stop)
 
+        self.tune_status = QLabel("")
+        self.tune_status.setObjectName("Eyebrow")
+        self.tune_status.setWordWrap(True)
+
         rail = QVBoxLayout()
         rail.addWidget(self.model_panel)
         rail.addWidget(self.btn_train)
         rail.addWidget(self.btn_stop)
+        rail.addWidget(self.tune_status)
         rail.addStretch(1)
         rail_host = QWidget()
         rail_host.setLayout(rail)
@@ -95,6 +110,8 @@ class TrainingStudioDialog(QDialog):
 
         self.banner = VerdictBanner()
         self.banner.suggestion_accepted.connect(self._on_suggestion)
+        self.banner.tune_requested.connect(lambda: self._start_tuning())
+        self.model_panel.tune_requested.connect(lambda: self._start_tuning())
         self.chart = LiveLossChart()
         self.attempts = AttemptTable()
 
@@ -158,27 +175,64 @@ class TrainingStudioDialog(QDialog):
         self.worker = TrainingWorker()
         self.worker.moveToThread(self.thread)
         self.request_train.connect(self.worker.train)
+        self.request_tune.connect(self.worker.tune)
+        self.request_probe.connect(self.worker.probe_rate)
         self.worker.epoch.connect(self._on_epoch)
         self.worker.finished.connect(self._on_finished)
         self.worker.failed.connect(self._on_failed)
+        self.worker.trial.connect(self._on_trial)
+        self.worker.tuned.connect(self._on_tuned)
+        self.worker.rate.connect(self._on_rate)
 
     # ---- public API ------------------------------------------------------
     @property
     def attempt_count(self) -> int:
         return self._attempt_count
 
+    @property
+    def last_attempt_record(self):
+        """The AttemptRecord for the most recent attempt, or None."""
+        return self._last_record
+
+    @property
+    def last_tuning_result(self):
+        """The TuningResult of the most recent search, or None."""
+        return self._last_tuning
+
     def set_matrix(self, df, seed: int) -> None:
         self._matrix = df
         self._seed = seed
         self.btn_train.setEnabled(df is not None)
+        # Epoch cost scales with the row count, so the old rate no longer holds.
+        self._probed = False
+        self.model_panel.set_rate(None)
+        self._maybe_probe()
         self._refresh_stages()
+
+    def _maybe_probe(self) -> None:
+        """Measure seconds-per-epoch once per matrix, on the worker thread."""
+        if self._matrix is None or self._probed or not self.thread.isRunning():
+            return
+        self._probed = True
+        self.request_probe.emit(self._matrix, self.model_panel.tier, self._seed)
+
+    def showEvent(self, event) -> None:
+        """Start the worker and get an estimate on screen before anything runs."""
+        super().showEvent(event)
+        if not self.thread.isRunning():
+            self.thread.start()
+        self._maybe_probe()
 
     def reset(self) -> None:
         self._attempt_count = 0
         self._last_outcome = None
+        self._last_record = None
+        self._last_tuning = None
+        self._next_source = "manual"
         self.attempts.clear()
         self.chart.clear()
         self.banner.clear()
+        self.tune_status.setText("")
         self.btn_use.setEnabled(False)
         self._refresh_stages()
 
@@ -209,6 +263,25 @@ class TrainingStudioDialog(QDialog):
                 self.thread.start()
             self.request_train.emit(self._matrix, tier, self._seed, hyperparams)
 
+    def _start_tuning(self, direct: bool = False) -> None:
+        """Begin one search. `direct=True` runs it on this thread, for tests."""
+        if self._matrix is None or self._training:
+            return
+        self.model_panel.clear_error()
+        self._set_training(True)
+        # No total yet: the ladder runs more trials than n_configs (12 -> 4 -> 2
+        # is 18), and the worker's first trial signal carries the real figure.
+        self.tune_status.setText("Searching · starting…")
+        tier = self.model_panel.tier
+        if direct:
+            self.worker.tune(self._matrix, tier, self._seed, self.tune_configs)
+        else:
+            if not self.thread.isRunning():
+                self.thread.start()
+            self.request_tune.emit(
+                self._matrix, tier, self._seed, self.tune_configs
+            )
+
     def _on_stop(self) -> None:
         self.worker.cancel()
         self.btn_stop.setEnabled(False)
@@ -231,8 +304,16 @@ class TrainingStudioDialog(QDialog):
         self._attempt_count += 1
         self._last_outcome = outcome
 
-        record = AttemptRecord.from_outcome(self._attempt_count, outcome)
+        record = AttemptRecord.from_outcome(
+            self._attempt_count, outcome, source=self._next_source
+        )
+        self._last_record = record
+        self._next_source = "manual"
         self.attempts.add(record)
+
+        if outcome.epochs_run:
+            # The engineer's own run beats the probe as a rate measurement.
+            self.model_panel.set_rate(outcome.duration_s / outcome.epochs_run)
 
         suggestion = suggest_next(
             outcome.verdict, outcome.tier, outcome.hyperparams
@@ -242,6 +323,32 @@ class TrainingStudioDialog(QDialog):
         self._set_training(False)
         self.btn_use.setEnabled(True)
         self._refresh_stages()
+
+    def _on_trial(self, index: int, total: int, record) -> None:
+        self.tune_status.setText(f"Searching · trial {index} / {total}")
+
+    def _on_tuned(self, result) -> None:
+        """Fill stage 2 with the proposal. Tuning never accepts a model itself."""
+        self._last_tuning = result
+        self.model_panel.set_values(result.hyperparams)
+        self._next_source = "tuned"
+        ending = "stopped early" if result.cancelled else "done"
+        # The top configurations, not just the winner: a winning loss says
+        # nothing without the runners-up beside it to show the spread.
+        lines = [
+            f"Search {ending} · {len(result.trials)} trials · "
+            f"{result.epoch_units} epochs · press Train to use it",
+            "Best configurations:",
+        ]
+        lines += [
+            f"  {position}. {format_trial(record)}"
+            for position, record in enumerate(top_trials(result), start=1)
+        ]
+        self.tune_status.setText("\n".join(lines))
+        self._set_training(False)
+
+    def _on_rate(self, seconds_per_epoch: float) -> None:
+        self.model_panel.set_rate(seconds_per_epoch)
 
     def _on_failed(self, message: str, field: str) -> None:
         self._set_training(False)

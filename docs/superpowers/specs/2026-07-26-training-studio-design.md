@@ -49,10 +49,16 @@ loop built on top of it would iterate forever over noise.
 ## Scope boundaries
 
 Unchanged from `CLAUDE.md`: no hardware communication, no calibration. Also
-explicitly **not** in scope: MLflow / Weights & Biases / TensorBoard / SwanLab /
-Optuna. Each adds a service or a tracking store beside the existing `runs/`
-folder; per-run attempt history (section 6) covers the stated need. Cross-run comparison,
+explicitly **not** in scope: MLflow / Weights & Biases / TensorBoard / SwanLab.
+Each adds a service or a tracking store beside the existing `runs/` folder;
+per-run attempt history (section 6) covers the stated need. Cross-run comparison,
 if ever wanted, is a separate feature built on `run_meta.json`.
+
+> **Amended 2026-07-26 (phase D).** Optuna was originally listed here too and is
+> now in scope, by explicit project decision, as the sampler behind automatic
+> tuning (section 3). It is a library, not a service: it adds no tracking store
+> beside `runs/` and no process to run, which is what the rest of this list
+> excludes. The exclusion of MLflow, W&B, TensorBoard, and SwanLab is unchanged.
 
 ---
 
@@ -256,9 +262,27 @@ raising inside the worker.
 
 ### New — `autofork/core/tuning.py`
 
-Budgeted **successive halving**, reusing the same epoch loop. No new dependency:
-`HalvingRandomSearchCV` cannot be used because `HybridMLPCNN` is not an sklearn
-estimator, and a manual ladder works for both tiers.
+Budgeted **successive halving over an Optuna TPE sampler**, reusing the same
+epoch loop. `HalvingRandomSearchCV` still cannot be used — `HybridMLPCNN` is not
+an sklearn estimator — so the ladder is ours; what Optuna supplies is the
+*sampler* that chooses each configuration.
+
+**Amended 2026-07-26 (phase D).** This section originally specified uniform
+random sampling with no new dependency. Optuna is now used, by explicit project
+decision, through its **ask-and-tell** API rather than `study.optimize()`:
+
+- Our loop keeps ownership of the epoch budget, so the ladder still runs exactly
+  700 epoch-units and the cost estimate below stays computable in advance. An
+  Optuna pruner would make the spend data-dependent and the estimate unknowable.
+- Our loop keeps ownership of cancellation, so Stop still works through
+  `on_epoch` and the existing `threading.Event`.
+- `TPESampler(seed=seed)` keeps NFR-2: the same seed reproduces the search.
+
+Rung 1 asks and tells one trial at a time, so each configuration is chosen in
+light of the previous ones' scores; `n_startup_trials` is lowered to 4 so that
+8 of the 12 are TPE-guided rather than the default 2. Rungs 2 and 3 promote
+existing configurations and therefore tell the study nothing — a re-scored
+duplicate would distort the model TPE builds.
 
 ```python
 SEARCH_SPACES: dict[str, tuple[HyperparamSpec, ...]]   # subset of HYPERPARAM_SCHEMA
@@ -464,7 +488,13 @@ what makes every later phase observable.
 ## 10. Non-goals (YAGNI)
 
 - No cross-run experiment comparison, leaderboard, or external tracking service.
-- No Bayesian optimisation; successive halving is enough at this data scale.
+- ~~No Bayesian optimisation; successive halving is enough at this data scale.~~
+  **Reversed 2026-07-26 (phase D)** by explicit project decision: Optuna's TPE
+  sampler chooses the configurations, and successive halving remains the budget
+  ladder around it (section 3). The original reasoning still describes the
+  trade-off honestly — at 651 rows and 12 configurations the sampler's advantage
+  over uniform random sampling is modest — so the measure of whether it earned
+  its place is the search quality on real bench data at M5.
 - No model export beyond the existing per-run artifact.
 - No "continue training from the previous attempt" — a fresh run at adjusted
   hyperparameters is cheap once section 2 lands, and warm-restart semantics would
@@ -472,4 +502,7 @@ what makes every later phase observable.
 
 ## 11. Dependencies
 
-None added. `pyproject.toml` is unchanged.
+Phases A–C and E add none. **Phase D adds `optuna`** (section 3), by explicit
+project decision on 2026-07-26; `pyproject.toml` is unchanged for every other
+phase. Optuna is used as a library only — no study storage, no dashboard, no
+service — so `runs/` remains the single record of what happened.

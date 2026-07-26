@@ -26,6 +26,7 @@ def studio(qtbot):
     dialog.set_matrix(fake_matrix(), seed=42)
     dialog.model_panel.set_tier("hybrid-mlp-cnn")
     dialog.model_panel.set_values({"epochs": 50})
+    dialog.tune_configs = 2  # ladder(2) -> 2 + 1 + 1 = 4 trials
     return dialog
 
 
@@ -125,3 +126,104 @@ def test_reset_clears_everything(studio):
     assert studio.chart.point_count == 0
     assert studio.banner.headline_text == ""
     assert studio.btn_use.isEnabled() is False
+
+
+def tune_once(dialog):
+    """Run one search on this thread, bypassing the queued signal."""
+    dialog._start_tuning(direct=True)
+
+
+def test_a_search_prefills_the_form(studio):
+    """Read the result off the dialog, not off worker.tuned: the worker's
+    thread affinity queues plain-callable listeners onto a thread these tests
+    deliberately never start, so such a listener would never be called."""
+    tune_once(studio)
+    assert studio.last_tuning_result is not None
+    # Compared approximately on purpose: the form renders 6 significant
+    # figures, so the engineer trains exactly what the field shows rather than
+    # 17 hidden digits behind it.
+    assert studio.model_panel.values() == pytest.approx(
+        studio.last_tuning_result.hyperparams, rel=1e-5
+    )
+
+
+def test_a_search_reports_its_trials(studio):
+    tune_once(studio)
+    assert "4" in studio.tune_status.text()
+
+
+def test_a_search_reports_its_best_configurations(studio):
+    """The skill's deliverable: metrics for the top configurations, not just
+    the one that won."""
+    tune_once(studio)
+    text = studio.tune_status.text()
+    assert "Best configurations:" in text
+    assert text.count("loss") >= 3
+    assert "lr=" in text
+
+
+def test_a_search_does_not_count_as_an_attempt(studio):
+    """Tuning proposes; the engineer still runs stage 3 (spec section 3)."""
+    tune_once(studio)
+    assert studio.attempt_count == 0
+    assert studio.attempts.table.rowCount() == 0
+    assert studio.btn_use.isEnabled() is False
+
+
+def test_an_attempt_after_a_search_is_recorded_as_tuned(studio):
+    tune_once(studio)
+    train_once(studio)
+    assert studio.last_attempt_record.source == "tuned"
+
+
+def test_the_attempt_after_that_is_manual_again(studio):
+    tune_once(studio)
+    train_once(studio)
+    train_once(studio)
+    assert studio.last_attempt_record.source == "manual"
+
+
+def test_an_attempt_without_tuning_is_manual(studio):
+    train_once(studio)
+    assert studio.last_attempt_record.source == "manual"
+
+
+def test_the_banner_entry_point_reaches_the_search(studio, monkeypatch):
+    """Both entry points are one implementation (spec section 5)."""
+    calls = []
+    monkeypatch.setattr(studio, "_start_tuning", lambda *a, **k: calls.append("banner"))
+    studio.banner.tune_requested.emit()
+    assert calls == ["banner"]
+
+
+def test_the_panel_entry_point_reaches_the_same_search(studio, monkeypatch):
+    calls = []
+    monkeypatch.setattr(studio, "_start_tuning", lambda *a, **k: calls.append("panel"))
+    studio.model_panel.tune_requested.emit()
+    assert calls == ["panel"]
+
+
+def test_tuning_without_a_matrix_does_nothing(qtbot):
+    dialog = TrainingStudioDialog()
+    qtbot.addWidget(dialog)
+    dialog._start_tuning(direct=True)
+    assert dialog.last_tuning_result is None
+    assert dialog.tune_status.text() == ""
+
+
+def test_a_finished_attempt_updates_the_cost_estimate(studio):
+    """The engineer's own last run is a better rate than any probe."""
+    assert "estimating" in studio.model_panel.estimate_label.text()
+    train_once(studio)
+    assert "estimating" not in studio.model_panel.estimate_label.text()
+
+
+def test_no_probe_runs_while_the_window_is_unshown(studio):
+    """Probing on show, not on set_matrix, keeps the tests thread-free."""
+    assert studio.thread.isRunning() is False
+
+
+def test_reset_clears_the_tuning_status(studio):
+    tune_once(studio)
+    studio.reset()
+    assert studio.tune_status.text() == ""

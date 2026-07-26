@@ -6,7 +6,7 @@
 
 **Architecture:** A new pure-core module `core/tuning.py` runs **random search with successive halving** — the multi-fidelity family the `model-hyperparameter-tuning` skill calls Hyperband — over the epoch loop phases A–B already established. Rung 1 is the skill's "start with random search for initial exploration"; each later rung is the halving step that spends the saved budget on the survivors. Configurations are sampled from the existing `HYPERPARAM_SCHEMA`, trained for a rung-sized epoch budget through `Regressor.fit(..., on_epoch=...)`, and ranked by validation loss. `TrainingWorker` gains a `tune` slot that streams one signal per trial and cancels through the same `threading.Event` as ordinary training. The Studio grows two entry points onto that one implementation — a secondary action in the hyperparameter panel and a suggested action in the verdict banner — plus a cost estimate measured from the engineer's own machine and a top-configurations summary so the search reports what it tried, not just what it picked.
 
-**Tech Stack:** Python 3.12, numpy, scikit-learn, PyTorch, PySide6 (Qt Widgets), pytest + pytest-qt.
+**Tech Stack:** Python 3.12, numpy, scikit-learn, PyTorch, **Optuna 4.9**, PySide6 (Qt Widgets), pytest + pytest-qt.
 
 ## Global Constraints
 
@@ -15,14 +15,20 @@
 
   | Skill method | Here | Why |
   |---|---|---|
-  | Random search | **adopted** — rung 1 samples `n_configs` configurations | The skill's "start with random search for initial exploration"; it also beats grid search per unit of budget when only two or three parameters matter. |
-  | Hyperband / multi-fidelity | **adopted** — the 25 → 50 → 100 epoch ladder | Screening cheaply and promoting survivors is what keeps the whole search at ~3.5 full runs. |
-  | Grid search | rejected | 3 tiers of choices × 2 log ranges is either coarse or enormous; the skill itself recommends random search for initial exploration. |
-  | Bayesian optimisation (Optuna/TPE) | rejected | Spec section 10 rules it out by name, and it would add a dependency the spec's scope boundary forbids. Revisit only if the ladder proves inadequate on real M5 data. |
+  | Bayesian optimisation (Optuna TPE) | **adopted** — chooses every rung-1 configuration | Project decision of 2026-07-26, which reverses spec section 10; the spec records both the reversal and the original trade-off. Used through **ask-and-tell**, never `study.optimize()`. |
+  | Hyperband / multi-fidelity | **adopted** — the 25 → 50 → 100 epoch ladder | Screening cheaply and promoting survivors is what keeps the whole search at ~3.5 full runs. Ours, not Optuna's pruner — see the constraint below. |
+  | Random search | **adopted as TPE's warm-up** — the first 4 trials | TPE has nothing to model until some trials have scores; `n_startup_trials=4` samples those at random and leaves 8 of 12 TPE-guided. |
+  | Grid search | rejected | 3 tiers of choices × 2 log ranges is either coarse or enormous. |
   | Evolutionary / population-based | rejected | Both need far more trials than a desktop run affords. |
 
-- **Follow the skill's search-space and reporting practices:** scale continuous parameters logarithmically (done in `sample_config`); report metrics for the *top* configurations, not only the winner (`top_trials`, Task 2, surfaced in Task 6); and prefer a measured cost signal over a fixed warning.
-- **No new dependencies.** `pyproject.toml` must not change. In particular **no Optuna, MLflow, Weights & Biases, TensorBoard, or SwanLab** — the spec's scope boundary rejects each by name, and automatic tuning is exactly where reaching for one feels tempting. `HalvingRandomSearchCV` is also unusable: `HybridMLPCNN` is not an sklearn estimator.
+- **Optuna drives the sampler, never the loop.** Use `study.ask()` / `study.tell()`; do **not** call `study.optimize()`, and do **not** use `HyperbandPruner` or `SuccessiveHalvingPruner`. Three requirements depend on our loop keeping control:
+  - the cost estimate must be computable *before* the search starts, which a pruner's data-dependent spend makes impossible;
+  - Stop must cancel through `on_epoch` and the existing `threading.Event`;
+  - NFR-2 needs the epoch budget itself to be deterministic, not only the sampler.
+- **Only rung 1 tells the study.** Rungs 2 and 3 re-score configurations that already have a trial; telling those again would feed TPE duplicate parameters at different budgets and distort the model it builds.
+- **Optuna's logging is off** (`optuna.logging.set_verbosity(optuna.logging.WARNING)`): at default verbosity it prints a line per trial to stderr, which in a desktop app is noise nobody reads.
+- **Follow the skill's search-space and reporting practices:** scale continuous parameters logarithmically (`suggest_float(..., log=True)`); report metrics for the *top* configurations, not only the winner (`top_trials`, Task 2, surfaced in Task 6); and prefer a measured cost signal over a fixed warning.
+- **One new dependency, `optuna`, and no more.** It is **already installed** — `poetry add optuna` was run on 2026-07-26, landing `optuna 4.9.0` in `pyproject.toml` and `poetry.lock`, so no task below touches either file. Resolution also relabelled `torch 2.13.0+cpu → 2.13.0`, which is a **metadata change only** — the installed Windows wheel is still the CPU build (`torch.version.cuda is None`, no bundled CUDA libraries, 487 MB against 2–3 GB for a CUDA wheel), so the app still runs on laptops with no GPU. On Windows the PyPI wheel *is* the CPU build; only a Linux install would pull a CUDA-bundling wheel, and this is a Windows desktop app. Still **no MLflow, Weights & Biases, TensorBoard, or SwanLab** — the spec's scope boundary rejects each by name, and each adds a store or a service beside `runs/`. Optuna is admitted as a library: no study storage, no dashboard, no process. `HalvingRandomSearchCV` remains unusable: `HybridMLPCNN` is not an sklearn estimator.
 - **`core/` imports no Qt.** The ladder, the sampling, and the cost arithmetic are all pure and unit-testable without a `QApplication`.
 - **The rung table is authoritative** (spec section 3): 12 configs × 25 epochs → 4 × 50 → 2 × 100, about 700 epoch-units. It is a table, not a fixed fraction.
 - **Rung epoch budgets never pass through `validate_hyperparams`.** 25/50/100 sit below the schema minimum for both tiers (hybrid `epochs` ≥ 50, sklearn `max_iter` ≥ 200) because a rung is a screening run, not a trained model. The ladder hands them straight to `make_regressor`; only the *returned* proposal is validated.
@@ -75,12 +81,12 @@ model is fitted against it.
 - Consumes: `HYPERPARAM_SCHEMA`, `TIER_ROLES`, `HyperparamSpec` from
   `core/hyperparams.py`.
 - Produces: `LADDER_EPOCHS: tuple[int, ...]`, `LADDER_DIVISORS: tuple[int, ...]`,
-  `WARN_SECONDS: float`, `TUNE_CONFIGS: int`,
+  `WARN_SECONDS: float`, `TUNE_CONFIGS: int`, `TPE_STARTUP_TRIALS: int`,
   `SEARCH_SPACES: dict[str, tuple[HyperparamSpec, ...]]`,
   `ladder(n_configs=TUNE_CONFIGS) -> tuple[tuple[int, int], ...]`,
   `ladder_epoch_units(n_configs=TUNE_CONFIGS) -> int`,
   `estimate_seconds(seconds_per_epoch, n_configs=TUNE_CONFIGS) -> float`,
-  `sample_config(tier, rng) -> dict`.
+  `make_study(seed) -> optuna.Study`, `suggest_config(tier, trial) -> dict`.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -97,14 +103,36 @@ from autofork.core.hyperparams import (
     validate_hyperparams,
 )
 from autofork.core.tuning import (
+    TPE_STARTUP_TRIALS,
     TUNE_CONFIGS,
     WARN_SECONDS,
     SEARCH_SPACES,
     estimate_seconds,
     ladder,
     ladder_epoch_units,
-    sample_config,
+    make_study,
+    suggest_config,
 )
+
+
+def one_config(tier, seed=0):
+    """Draw a single configuration through a throwaway study."""
+    study = make_study(seed)
+    trial = study.ask()
+    config = suggest_config(tier, trial)
+    study.tell(trial, 1.0)
+    return config
+
+
+def draw_many(tier, seed, count):
+    """Draw `count` configurations, telling each a distinct score so TPE learns."""
+    study = make_study(seed)
+    drawn = []
+    for step in range(count):
+        trial = study.ask()
+        drawn.append(suggest_config(tier, trial))
+        study.tell(trial, float(step))
+    return drawn
 
 
 def test_search_spaces_cover_every_tier():
@@ -137,43 +165,55 @@ def test_the_ladder_never_drops_below_one_config():
 
 
 def test_sampling_is_reproducible_under_a_seed():
-    a = sample_config("hybrid-mlp-cnn", np.random.default_rng(5))
-    b = sample_config("hybrid-mlp-cnn", np.random.default_rng(5))
-    assert a == b
+    """NFR-2: the TPE sampler is seeded, so the same seed repeats the search."""
+    assert draw_many("hybrid-mlp-cnn", 5, 6) == draw_many("hybrid-mlp-cnn", 5, 6)
+
+
+def test_a_different_seed_searches_differently():
+    assert draw_many("hybrid-mlp-cnn", 5, 6) != draw_many("hybrid-mlp-cnn", 6, 6)
 
 
 def test_sampling_covers_exactly_the_searched_parameters():
-    config = sample_config("hybrid-mlp-cnn", np.random.default_rng(0))
-    assert set(config) == {"lr", "batch_size", "weight_decay"}
+    assert set(one_config("hybrid-mlp-cnn")) == {"lr", "batch_size", "weight_decay"}
 
 
 def test_sampled_values_stay_inside_the_schema_range():
-    rng = np.random.default_rng(0)
-    for _ in range(50):
-        config = sample_config("hybrid-mlp-cnn", rng)
+    for config in draw_many("hybrid-mlp-cnn", 0, 30):
         assert 1e-4 <= config["lr"] <= 1e-1
         assert 1e-6 <= config["weight_decay"] <= 1e-2
         assert config["batch_size"] in (16, 32, 64, 128)
 
 
-def test_sampling_spreads_a_log_parameter_across_its_decades():
-    """A uniform draw would put ~90% of learning rates in the top decade."""
-    rng = np.random.default_rng(1)
-    draws = [sample_config("hybrid-mlp-cnn", rng)["lr"] for _ in range(200)]
-    assert sum(1 for value in draws if value < 1e-3) > 40
+def test_continuous_parameters_are_searched_on_a_log_scale():
+    """The skill's practice, asserted on the distribution Optuna recorded, not
+    on a sample count that a concentrating sampler could make flaky."""
+    study = make_study(0)
+    trial = study.ask()
+    suggest_config("hybrid-mlp-cnn", trial)
+    study.tell(trial, 1.0)
+    distributions = study.trials[0].distributions
+    assert distributions["lr"].log is True
+    assert distributions["weight_decay"].log is True
+
+
+def test_the_sampler_warms_up_on_only_four_random_trials():
+    """Optuna's default of 10 would leave just 2 of 12 configurations guided."""
+    assert TPE_STARTUP_TRIALS == 4
+    assert TPE_STARTUP_TRIALS < TUNE_CONFIGS
 
 
 def test_a_sampled_config_always_passes_validation():
-    rng = np.random.default_rng(3)
     for tier in SEARCH_SPACES:
-        for _ in range(10):
-            values = validate_hyperparams(tier, sample_config(tier, rng))
+        for config in draw_many(tier, 3, 6):
+            values = validate_hyperparams(tier, config)
             assert validate_hyperparams(tier, values) == values
 
 
-def test_sklearn_choice_parameters_sample_a_declared_choice():
-    config = sample_config("sklearn-placeholder", np.random.default_rng(1))
-    assert config["hidden_layer_sizes"] in ((32, 16), (64, 32), (128, 64))
+def test_tuple_choices_survive_the_round_trip_through_optuna():
+    """Optuna categoricals must be JSON primitives, so tuple choices are
+    suggested by index and mapped back."""
+    for config in draw_many("sklearn-placeholder", 1, 6):
+        assert config["hidden_layer_sizes"] in ((32, 16), (64, 32), (128, 64))
 
 
 def test_the_estimate_scales_with_the_measured_rate():
@@ -198,16 +238,22 @@ Create `autofork/core/tuning.py`:
 ```python
 """Budgeted hyperparameter search (spec section 3).
 
-Successive halving driven through the same per-epoch callback the Studio
-already uses. No new dependency: `HalvingRandomSearchCV` cannot drive
-`HybridMLPCNN` (it is not an sklearn estimator), and one manual ladder serves
-both tiers.
+Optuna's TPE sampler chooses the configurations; the successive-halving ladder
+and the epoch loop are ours. Optuna is driven through **ask-and-tell**, never
+`study.optimize()` and never a pruner, because three requirements depend on this
+module owning the loop: the cost estimate must be computable before the search
+starts, Stop must cancel through `on_epoch`, and NFR-2 needs the epoch budget
+itself to be deterministic — not only the sampler.
+
+`HalvingRandomSearchCV` remains unusable: `HybridMLPCNN` is not an sklearn
+estimator, so one manual ladder serves both tiers.
 """
 from __future__ import annotations
 
 import math
 
-import numpy as np
+import optuna
+from optuna.samplers import TPESampler
 
 from autofork.core.hyperparams import (
     HYPERPARAM_SCHEMA,
@@ -217,6 +263,9 @@ from autofork.core.hyperparams import (
 
 # Configurations the first rung screens, unless the caller says otherwise.
 TUNE_CONFIGS = 12
+# Random trials TPE draws before it starts modelling. Optuna's default is 10,
+# which on a 12-configuration rung would leave only two of them guided.
+TPE_STARTUP_TRIALS = 4
 # Epoch budget per rung. Deliberately below the schema's epoch minimum: a rung
 # is a screening run, not a trained model, so these never pass through
 # validate_hyperparams — the ladder hands them straight to make_regressor.
@@ -256,19 +305,36 @@ def estimate_seconds(
     return float(seconds_per_epoch) * ladder_epoch_units(n_configs)
 
 
-def sample_config(tier: str, rng: np.random.Generator) -> dict:
-    """Draw one configuration. Seeded, so the same rng reproduces the search."""
+def make_study(seed: int) -> optuna.Study:
+    """A seeded TPE study, minimising validation loss.
+
+    Verbosity is turned down because Optuna logs a line per trial to stderr by
+    default, which in a desktop app is noise nobody reads.
+    """
+    optuna.logging.set_verbosity(optuna.logging.WARNING)
+    return optuna.create_study(
+        direction="minimize",
+        sampler=TPESampler(seed=seed, n_startup_trials=TPE_STARTUP_TRIALS),
+    )
+
+
+def suggest_config(tier: str, trial: optuna.Trial) -> dict:
+    """Ask the sampler for one configuration of `tier`'s searched parameters."""
     config: dict = {}
     for spec in SEARCH_SPACES[tier]:
         if spec.kind == "choice":
-            config[spec.name] = spec.choices[int(rng.integers(len(spec.choices)))]
-        elif spec.kind == "log_float":
-            # Log-uniform, or a uniform draw would spend 90% of its samples in
-            # the top decade of a range that spans three.
-            low, high = math.log10(spec.low), math.log10(spec.high)
-            config[spec.name] = float(10 ** rng.uniform(low, high))
-        elif spec.kind == "float":
-            config[spec.name] = float(rng.uniform(spec.low, spec.high))
+            # Optuna categoricals must be JSON primitives and several of ours
+            # are tuples like (64, 32), so suggest the index and map it back.
+            index = trial.suggest_categorical(
+                spec.name, list(range(len(spec.choices)))
+            )
+            config[spec.name] = spec.choices[index]
+        elif spec.kind in ("log_float", "float"):
+            # log=True or a uniform draw would spend 90% of its samples in the
+            # top decade of a range that spans three.
+            config[spec.name] = trial.suggest_float(
+                spec.name, spec.low, spec.high, log=spec.kind == "log_float"
+            )
         else:
             # "int" is unreachable today: the only int parameters are the epoch
             # counts, which the ladder owns. Fail loudly rather than guess.
@@ -279,21 +345,24 @@ def sample_config(tier: str, rng: np.random.Generator) -> dict:
 - [ ] **Step 4: Run the tests**
 
 Run: `./.venv/Scripts/python.exe -m pytest tests/test_tuning.py -q`
-Expected: PASS, 14 tests.
+Expected: PASS, 16 tests.
 
 - [ ] **Step 5: Commit**
 
 ```bash
 git add autofork/core/tuning.py tests/test_tuning.py
-git commit -m "feat(core): search spaces and ladder arithmetic for auto-tuning
+git commit -m "feat(core): Optuna TPE sampler and ladder arithmetic for auto-tuning
 
 SEARCH_SPACES is derived from HYPERPARAM_SCHEMA minus each tier's epoch
 parameter, because the ladder sets epochs per rung and its budgets sit
 below the schema minimum on purpose - a rung screens, it does not train a
 model the engineer keeps.
 
-Log-scaled parameters are sampled log-uniformly: a uniform draw over
-1e-4..1e-1 would put nine tenths of the learning rates in the top decade."
+The sampler is Optuna's TPE, seeded so NFR-2 still holds, with
+n_startup_trials lowered to 4: at Optuna's default of 10 only two of a
+twelve-configuration rung would actually be guided. Tuple choices like
+(64, 32) are suggested by index, since Optuna categoricals must be JSON
+primitives, and continuous parameters are searched with log=True."
 ```
 
 ---
@@ -305,7 +374,7 @@ Log-scaled parameters are sampled log-uniformly: a uniform draw over
 - Test: `tests/test_tuning.py`
 
 **Interfaces:**
-- Consumes: `ladder`, `sample_config`, `TIER_ROLES` (Task 1);
+- Consumes: `ladder`, `make_study`, `suggest_config`, `TIER_ROLES` (Task 1);
   `make_regressor` from `core/model.py`; `validate_hyperparams` from
   `core/hyperparams.py`.
 - Produces: `TrialRecord(index, rung, hyperparams, epochs, epochs_run, score)`;
@@ -473,6 +542,9 @@ from autofork.core.hyperparams import validate_hyperparams
 from autofork.core.model import make_regressor
 ```
 
+> `import optuna` is already there from Task 1; `optuna.trial.TrialState` needs
+> no further import.
+
 Append to `autofork/core/tuning.py`:
 
 ```python
@@ -526,20 +598,33 @@ def quick_tune(
     if n_configs < 1:
         raise ValueError("n_configs must be at least 1")
 
-    rng = np.random.default_rng(seed)
-    survivors = [sample_config(tier, rng) for _ in range(n_configs)]
+    study = make_study(seed)
     rungs = ladder(n_configs)
     total = sum(size for size, _ in rungs)
     epoch_key = TIER_ROLES[tier]["epochs"]
 
     trials: list[TrialRecord] = []
+    survivors: list[dict] = []
     epoch_units = 0
     index = 0
     cancelled = False
 
     for rung_number, (size, epochs) in enumerate(rungs, start=1):
         scored: list[tuple[float, dict]] = []
-        for config in survivors[:size]:
+        for position in range(min(size, n_configs if rung_number == 1 else len(survivors))):
+            if rung_number == 1:
+                # Ask and tell one at a time, so each configuration is chosen
+                # in light of the previous ones' scores. Asking for all twelve
+                # up front would leave TPE nothing to model.
+                ask = study.ask()
+                config = suggest_config(tier, ask)
+            else:
+                # Later rungs promote configurations that already have a trial.
+                # Telling those again would feed TPE duplicate parameters at a
+                # different budget and distort the model it builds.
+                ask = None
+                config = survivors[position]
+
             index += 1
             history: list = []
 
@@ -555,6 +640,15 @@ def quick_tune(
             score = min((update.loss for update in history), default=math.inf)
             epochs_run = history[-1].epoch if history else 0
             epoch_units += epochs_run
+
+            if ask is not None:
+                if math.isfinite(score):
+                    study.tell(ask, score)
+                else:
+                    # A diverged trial has no usable number; recording it as a
+                    # failure keeps TPE from modelling an infinity.
+                    study.tell(ask, state=optuna.trial.TrialState.FAIL)
+
             record = TrialRecord(
                 index=index,
                 rung=rung_number,
@@ -613,7 +707,7 @@ def format_trial(record: TrialRecord) -> str:
 - [ ] **Step 4: Run the tests**
 
 Run: `./.venv/Scripts/python.exe -m pytest tests/test_tuning.py -q`
-Expected: PASS, 27 tests. The training ones take a few seconds each.
+Expected: PASS, 29 tests. The training ones take a few seconds each.
 
 - [ ] **Step 5: Run the whole suite**
 
@@ -624,7 +718,7 @@ Expected: PASS. Nothing calls `quick_tune` yet; the app is unchanged.
 
 ```bash
 git add autofork/core/tuning.py tests/test_tuning.py
-git commit -m "feat(core): random search with successive halving
+git commit -m "feat(core): successive halving over an Optuna TPE sampler
 
 quick_tune screens 12 configurations for 25 epochs, carries 4 to 50 and 2
 to 100 - about 700 epoch-units, roughly 3.5 full runs. Each trial is
@@ -634,6 +728,11 @@ are comparable. A single held-out split rather than k-fold: cross
 validation would multiply the budget by k, and the promotion step already
 re-tests survivors at a longer budget, which is where a lucky split gets
 caught.
+
+Rung 1 asks and tells one trial at a time so TPE chooses each
+configuration in light of the previous ones' scores; later rungs promote
+existing configurations and tell the study nothing, since a re-scored
+duplicate at a different budget would distort the model TPE builds.
 
 top_trials reports the best few rather than only the winner, because a
 winning loss says nothing without the spread beside it.
@@ -1691,8 +1790,10 @@ run_meta.json."
 Phase D is the last phase in the spec, so nothing further is deferred by it.
 Two things it deliberately leaves alone:
 
-- **Bayesian optimisation.** Spec section 10 rules it out: successive halving is
-  enough at this data scale, and the ladder is already about 3.5 full runs.
+- **Optuna's pruners, storage, and dashboard.** Only the sampler is used. A
+  pruner would take the epoch budget out of this module's hands and make the
+  cost estimate unknowable in advance; storage and the dashboard are the
+  "service beside `runs/`" the spec's scope boundary still rejects.
 - **Cross-run comparison.** `attempts` lives per run. A leaderboard across runs
   is a separate feature built on `run_meta.json`, and section 10 rejects
   external tracking services for it.
