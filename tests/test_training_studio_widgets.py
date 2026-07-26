@@ -1,7 +1,10 @@
-from autofork.core.hyperparams import Suggestion
+import pytest
+
+from autofork.core.hyperparams import HyperparamError, Suggestion, defaults_for
 from autofork.core.training import AttemptRecord, ConvergenceVerdict, EpochUpdate
 from autofork.ui.widgets.training_studio.attempt_table import AttemptTable
 from autofork.ui.widgets.training_studio.live_chart import LiveLossChart
+from autofork.ui.widgets.training_studio.model_panel import ModelPanel
 from autofork.ui.widgets.training_studio.verdict_banner import VerdictBanner
 
 
@@ -169,3 +172,69 @@ def test_clear_empties_the_table(qtbot):
     table.add(record(1))
     table.clear()
     assert table.table.rowCount() == 0
+
+
+def test_panel_starts_on_the_sklearn_tier_with_its_defaults(qtbot):
+    panel = ModelPanel()
+    qtbot.addWidget(panel)
+    assert panel.tier == "sklearn-placeholder"
+    assert panel.values() == defaults_for("sklearn-placeholder")
+
+
+def test_switching_tier_rebuilds_the_form(qtbot):
+    panel = ModelPanel()
+    qtbot.addWidget(panel)
+    panel.set_tier("hybrid-mlp-cnn")
+    assert set(panel.editors) == {"lr", "epochs", "batch_size", "weight_decay"}
+    assert panel.values() == defaults_for("hybrid-mlp-cnn")
+
+
+def test_switching_tier_emits_the_change(qtbot):
+    panel = ModelPanel()
+    qtbot.addWidget(panel)
+    seen = []
+    panel.tier_changed.connect(seen.append)
+    panel.set_tier("hybrid-mlp-cnn")
+    assert seen == ["hybrid-mlp-cnn"]
+
+
+def test_set_values_prefills_the_form(qtbot):
+    panel = ModelPanel()
+    qtbot.addWidget(panel)
+    panel.set_tier("hybrid-mlp-cnn")
+    panel.set_values({"lr": 0.003, "epochs": 400, "batch_size": 32,
+                      "weight_decay": 1e-5})
+    assert panel.values()["lr"] == pytest.approx(0.003)
+    assert panel.values()["epochs"] == 400
+    assert panel.values()["batch_size"] == 32
+
+
+def test_an_out_of_range_entry_raises_with_its_field(qtbot):
+    panel = ModelPanel()
+    qtbot.addWidget(panel)
+    panel.set_tier("hybrid-mlp-cnn")
+    panel.editors["lr"].setText("99")
+    with pytest.raises(HyperparamError) as excinfo:
+        panel.values()
+    assert excinfo.value.field == "lr"
+
+
+def test_an_unparseable_entry_raises_with_its_field(qtbot):
+    panel = ModelPanel()
+    qtbot.addWidget(panel)
+    panel.set_tier("hybrid-mlp-cnn")
+    panel.editors["epochs"].setText("lots")
+    with pytest.raises(HyperparamError) as excinfo:
+        panel.values()
+    assert excinfo.value.field == "epochs"
+
+
+def test_set_error_shows_the_message_and_clear_hides_it(qtbot):
+    panel = ModelPanel()
+    qtbot.addWidget(panel)
+    panel.set_error("lr", "Learning rate must be at most 0.1")
+    # isHidden(), not isVisible(): the panel's window is never shown in tests.
+    assert not panel.error_label.isHidden()
+    assert "0.1" in panel.error_label.text()
+    panel.clear_error()
+    assert panel.error_label.isHidden()
