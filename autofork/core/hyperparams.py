@@ -1,0 +1,130 @@
+"""Declarative per-tier hyperparameter schema (spec section 3).
+
+The Training Studio renders its form from this table, so adding a model tier
+later touches no UI code. Values are validated here, before they reach
+`make_regressor`, so a bad entry is reported against its field (NFR-4) instead
+of raising somewhere inside the worker thread.
+"""
+from __future__ import annotations
+
+import numbers
+from dataclasses import dataclass
+from typing import Any, Literal
+
+SKLEARN_TIER = "sklearn-placeholder"
+HYBRID_TIER = "hybrid-mlp-cnn"
+
+Kind = Literal["int", "float", "log_float", "choice"]
+
+
+class HyperparamError(ValueError):
+    """Validation error carrying the offending field (NFR-4)."""
+
+    def __init__(self, field: str, message: str) -> None:
+        super().__init__(message)
+        self.field = field
+
+
+@dataclass(frozen=True)
+class HyperparamSpec:
+    name: str
+    label: str
+    kind: Kind
+    default: Any
+    low: Any = None
+    high: Any = None
+    choices: tuple = ()
+    help: str = ""
+
+
+HYPERPARAM_SCHEMA: dict[str, tuple[HyperparamSpec, ...]] = {
+    SKLEARN_TIER: (
+        HyperparamSpec(
+            "hidden_layer_sizes", "Hidden layers", "choice", (64, 32),
+            choices=((32, 16), (64, 32), (128, 64)),
+            help="Width of the two hidden layers.",
+        ),
+        HyperparamSpec(
+            "learning_rate_init", "Learning rate", "log_float", 1e-3,
+            low=1e-4, high=1e-1,
+            help="Adam's initial step size.",
+        ),
+        HyperparamSpec(
+            "alpha", "L2 penalty", "log_float", 1e-4, low=1e-5, high=1e-1,
+            help="Weight regularisation.",
+        ),
+        HyperparamSpec(
+            "max_iter", "Max epochs", "int", 1000, low=200, high=2000,
+            help="Upper bound; early stopping usually fires first.",
+        ),
+    ),
+    HYBRID_TIER: (
+        HyperparamSpec(
+            "lr", "Learning rate", "log_float", 1e-2, low=1e-4, high=1e-1,
+            help="Adam's step size.",
+        ),
+        HyperparamSpec(
+            "epochs", "Max epochs", "int", 200, low=50, high=500,
+            help="Upper bound; early stopping usually fires first.",
+        ),
+        HyperparamSpec(
+            "batch_size", "Batch size", "choice", 64,
+            choices=(16, 32, 64, 128),
+            help="Larger batches train faster at the same accuracy.",
+        ),
+        HyperparamSpec(
+            "weight_decay", "Weight decay", "log_float", 1e-5,
+            low=1e-6, high=1e-2,
+            help="L2 regularisation applied by Adam.",
+        ),
+    ),
+}
+
+
+def specs_for(tier: str) -> tuple[HyperparamSpec, ...]:
+    try:
+        return HYPERPARAM_SCHEMA[tier]
+    except KeyError:
+        raise ValueError(f"unknown model tier: {tier!r}") from None
+
+
+def defaults_for(tier: str) -> dict:
+    return {spec.name: spec.default for spec in specs_for(tier)}
+
+
+def _coerce(spec: HyperparamSpec, value: Any) -> Any:
+    if spec.kind == "choice":
+        candidate = tuple(value) if isinstance(value, (list, tuple)) else value
+        if candidate not in spec.choices:
+            allowed = ", ".join(str(choice) for choice in spec.choices)
+            raise HyperparamError(spec.name, f"{spec.label} must be one of: {allowed}")
+        return candidate
+
+    if isinstance(value, bool) or not isinstance(value, numbers.Real):
+        raise HyperparamError(spec.name, f"{spec.label} must be a number")
+    number = int(value) if spec.kind == "int" else float(value)
+    if spec.low is not None and number < spec.low:
+        raise HyperparamError(spec.name, f"{spec.label} must be at least {spec.low}")
+    if spec.high is not None and number > spec.high:
+        raise HyperparamError(spec.name, f"{spec.label} must be at most {spec.high}")
+    return number
+
+
+def validate_hyperparams(tier: str, values: dict) -> dict:
+    """Return a complete, coerced hyperparameter dict for `tier`.
+
+    Missing keys fall back to defaults; unknown keys are an error, because
+    silently dropping one would train a different model than the engineer asked
+    for.
+    """
+    specs = specs_for(tier)
+    known = {spec.name: spec for spec in specs}
+    for name in values:
+        if name not in known:
+            raise HyperparamError(name, f"unknown hyperparameter: {name}")
+    return {
+        spec.name: _coerce(spec, values[spec.name])
+        if spec.name in values
+        else spec.default
+        for spec in specs
+    }
