@@ -25,36 +25,11 @@ def test_invalid_target_emits_failed(qtbot):
     assert field == "SG10"
 
 
-def test_train_then_predict_flow(qtbot):
-    w = IterationWorker()
-    with qtbot.waitSignal(w.matrix_ready, timeout=5000):
-        w.generate_matrix(env(), [100.0] * 10, seed=1)
-    with qtbot.waitSignal(w.trained, timeout=20000) as tb:
-        w.train("sklearn-placeholder", 1, {})
-    metrics, diagnostics = tb.args
-    assert "r2_test" in metrics
-    with qtbot.waitSignal(w.predicted, timeout=5000) as pb:
-        w.predict([100.0] * 10)
-    rec = pb.args[0]
-    assert hasattr(rec, "angle")
-
-
-def test_train_before_matrix_emits_failed(qtbot):
-    w = IterationWorker()
-    with qtbot.waitSignal(w.failed, timeout=5000) as blocker:
-        w.train("sklearn-placeholder", 1, {})
-    message, field = blocker.args
-    assert field == "matrix"
-
-
-def test_train_hybrid_tier(qtbot):
-    w = IterationWorker()
-    with qtbot.waitSignal(w.matrix_ready, timeout=5000):
-        w.generate_matrix(env(), [100.0] * 10, seed=1)
-    with qtbot.waitSignal(w.trained, timeout=30000) as tb:
-        w.train("hybrid-mlp-cnn", 1, {"epochs": 5, "lr": 0.05})
-    metrics, _ = tb.args
-    assert metrics["model_tier"] == "hybrid-mlp-cnn"
+def test_worker_no_longer_trains():
+    """Training moved to TrainingWorker; this worker only sweeps and predicts."""
+    worker = IterationWorker()
+    assert not hasattr(worker, "train")
+    assert not hasattr(worker, "trained")
 
 
 def test_set_model_enables_prediction():

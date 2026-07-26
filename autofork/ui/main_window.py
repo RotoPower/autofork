@@ -8,7 +8,6 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QThread, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
-    QComboBox,
     QFileDialog,
     QFrame,
     QGridLayout,
@@ -29,13 +28,14 @@ from PySide6.QtWidgets import (
 
 from autofork.core.envelope import Envelope, EnvelopeError, LOW_ROW_ADVISORY
 from autofork.core.matrix import MATRIX_COLUMNS
-from autofork.core.model_hybrid import HYBRID_TIER
 from autofork.core.strain import TargetError, validate_target
+from autofork.core.training import AttemptRecord
 from autofork.data.run_store import RunStore
 from autofork.ui.theme import BADGE_STATES, COLORS, amber_style
 from autofork.ui.widgets.matrix_cloud_3d import MatrixCloudDialog
 from autofork.ui.widgets.metric_card import MetricCard
 from autofork.ui.widgets.training_report_dialog import TrainingReportDialog
+from autofork.ui.widgets.training_studio.dialog import TrainingStudioDialog
 from autofork.workers.iteration_worker import IterationWorker
 
 # Extra UI-only column (not part of the science-layer MATRIX_COLUMNS) —
@@ -74,7 +74,6 @@ def _step_badge(number: str) -> QLabel:
 class MainWindow(QMainWindow):
     # Signals to invoke worker slots on its own thread (queued).
     request_generate = Signal(object, object, int)
-    request_train = Signal(str, int, object)
     request_predict = Signal(object)
 
     def __init__(self, run_root: Path) -> None:
@@ -91,6 +90,8 @@ class MainWindow(QMainWindow):
         self.report_dialog = TrainingReportDialog(self)
         self.cloud_dialog = MatrixCloudDialog(self)
         self.cloud = self.cloud_dialog.cloud
+        self.studio = TrainingStudioDialog(self)
+        self.studio.model_accepted.connect(self._on_model_accepted)
 
         self._build_ui()
         self._start_worker()
@@ -232,34 +233,6 @@ class MainWindow(QMainWindow):
         # --- Train & Predict panel — steps 2 & 3, separate from the input group ---
         flow_panel, flow_l = _panel("Train & Predict")
 
-        # Model-tier selector (F3.4 / PRD §7 two-tier table).
-        self.tier_combo = QComboBox()
-        self.tier_combo.addItem("Placeholder (sklearn)", "sklearn-placeholder")
-        self.tier_combo.addItem("Hybrid MLP+CNN (PyTorch)", HYBRID_TIER)
-        tier_label = QLabel("MODEL")
-        tier_label.setObjectName("Eyebrow")
-        flow_l.addWidget(tier_label)
-        flow_l.addWidget(self.tier_combo)
-
-        # Hyperparam row — shown only for the Hybrid tier.
-        self.hp_row_widget = QWidget()
-        hp_row = QHBoxLayout(self.hp_row_widget)
-        hp_row.setContentsMargins(0, 0, 0, 0)
-        hp_row.setSpacing(8)
-        epochs_box = QVBoxLayout(); epochs_box.setSpacing(3)
-        epochs_lbl = QLabel("EPOCHS"); epochs_lbl.setObjectName("Eyebrow")
-        self.epochs_input = QLineEdit("200")
-        epochs_box.addWidget(epochs_lbl); epochs_box.addWidget(self.epochs_input)
-        lr_box = QVBoxLayout(); lr_box.setSpacing(3)
-        lr_lbl = QLabel("LEARNING RATE"); lr_lbl.setObjectName("Eyebrow")
-        self.lr_input = QLineEdit("0.01")
-        lr_box.addWidget(lr_lbl); lr_box.addWidget(self.lr_input)
-        hp_row.addLayout(epochs_box, 1)
-        hp_row.addLayout(lr_box, 1)
-        flow_l.addWidget(self.hp_row_widget)
-        self.hp_row_widget.setVisible(False)
-        self.tier_combo.currentIndexChanged.connect(self._on_tier_changed)
-
         step2_row = QHBoxLayout()
         self.badge_train = _step_badge("2")
         step2_row.addWidget(self.badge_train)
@@ -267,7 +240,7 @@ class MainWindow(QMainWindow):
         step2_text.setSpacing(1)
         step2_title = QLabel("Train Model")
         step2_title.setStyleSheet("font-weight:600;")
-        step2_hint = QLabel("Fit the regressor: X = SG1–10, y = (angle, load).")
+        step2_hint = QLabel("Pick a model, tune it, and train in the Studio.")
         step2_hint.setObjectName("Eyebrow")
         step2_hint.setWordWrap(True)
         step2_text.addWidget(step2_title)
@@ -275,10 +248,10 @@ class MainWindow(QMainWindow):
         step2_row.addLayout(step2_text, 1)
         flow_l.addLayout(step2_row)
 
-        self.btn_train = QPushButton("Train Model")
+        self.btn_train = QPushButton("Open Training Studio →")
         self.btn_train.setObjectName("Primary")
         self.btn_train.setEnabled(False)
-        self.btn_train.clicked.connect(self._on_train)
+        self.btn_train.clicked.connect(self._on_open_studio)
         flow_l.addWidget(self.btn_train)
 
         step3_row = QHBoxLayout()
@@ -312,13 +285,13 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(16)
 
-        placeholder_banner = QLabel(
-            "⚠ PLACEHOLDER — strain is a random stub (PRD M5). "
+        self.placeholder_banner = QLabel(
+            "⚠ PLACEHOLDER — strain is a synthetic stub (PRD M5). "
             "Metrics & recommendation have no physical meaning yet."
         )
-        placeholder_banner.setWordWrap(True)
-        placeholder_banner.setStyleSheet(amber_style())
-        layout.addWidget(placeholder_banner)
+        self.placeholder_banner.setWordWrap(True)
+        self.placeholder_banner.setStyleSheet(amber_style())
+        layout.addWidget(self.placeholder_banner)
 
         # --- Recommendation hero (F4) ---
         hero = QFrame()
@@ -454,11 +427,9 @@ class MainWindow(QMainWindow):
         self.worker.moveToThread(self.thread)
 
         self.request_generate.connect(self.worker.generate_matrix)
-        self.request_train.connect(self.worker.train)
         self.request_predict.connect(self.worker.predict)
 
         self.worker.matrix_ready.connect(self._on_matrix_ready)
-        self.worker.trained.connect(self._on_trained)
         self.worker.predicted.connect(self._on_predicted)
         self.worker.failed.connect(self._on_failed)
         self.worker.progress.connect(self._on_progress)
@@ -554,37 +525,11 @@ class MainWindow(QMainWindow):
         self._pending_target = target
         self.request_generate.emit(envelope, target, self.seed)
 
-    def _on_tier_changed(self) -> None:
-        self.hp_row_widget.setVisible(self.tier_combo.currentData() == HYBRID_TIER)
-
-    def _read_hyperparams(self) -> dict | None:
-        """Return hyperparams for the Hybrid tier, or {} for sklearn.
-
-        Returns None (and shows an inline error) on invalid input — NFR-4.
-        """
-        if self.tier_combo.currentData() != HYBRID_TIER:
-            return {}
-        try:
-            epochs = int(self.epochs_input.text())
-            lr = float(self.lr_input.text())
-        except ValueError:
-            self.env_error_label.setText("Epochs must be an integer and learning rate a number.")
-            self.env_error_label.setVisible(True)
-            return None
-        if epochs <= 0 or lr <= 0:
-            self.env_error_label.setText("Epochs and learning rate must be greater than zero.")
-            self.env_error_label.setVisible(True)
-            return None
-        return {"epochs": epochs, "lr": lr}
-
-    def _on_train(self) -> None:
-        hp = self._read_hyperparams()
-        if hp is None:
-            return
-        tier = self.tier_combo.currentData()
-        label = "Hybrid MLP+CNN" if tier == HYBRID_TIER else "placeholder regressor"
-        self._set_busy(f"Training {label}…")
-        self.request_train.emit(tier, self.seed, hp)
+    def _on_open_studio(self) -> None:
+        self.studio.set_matrix(self.worker.matrix, self.seed)
+        self.studio.show()
+        self.studio.raise_()
+        self.studio.activateWindow()
 
     def _on_predict(self) -> None:
         try:
@@ -600,6 +545,8 @@ class MainWindow(QMainWindow):
         self.table.setRowCount(0)
         self.cloud.clear()
         self.cloud_dialog.close()
+        self.studio.reset()
+        self.studio.close()
         self.btn_cloud.setEnabled(False)
         self.current_run_id = None
         self.hero_angle_value.setText("—")
@@ -651,23 +598,34 @@ class MainWindow(QMainWindow):
         self.matrix_subtitle.setToolTip(f"Run folder: {run_id}")
         self._end_busy(f"Matrix ready ({len(df)} rows)")
         self.btn_train.setEnabled(True)
+        # A new matrix invalidates the previous run's attempts.
+        self.studio.set_matrix(df, self.seed)
+        self.studio.reset()
         self.btn_predict.setEnabled(False)
         self.btn_export_csv.setEnabled(True)
         self.btn_export_xlsx.setEnabled(True)
         self.btn_cloud.setEnabled(True)
         self._refresh_step_badges()
 
-    def _on_trained(self, metrics: dict, diagnostics) -> None:
+    def _on_model_accepted(self, outcome) -> None:
+        """Adopt the Studio's model: fill the cards, persist, enable Predict."""
+        metrics = outcome.metrics
         self.card_r2.set_value(f"{metrics['r2_test']:.3f}")
         self.card_mae_angle.set_value(f"{metrics['mae_angle']:.2f}")
         self.card_mae_load.set_value(f"{metrics['mae_load']:.2f}")
-        self.report_dialog.update_report(metrics, diagnostics)
+        self.report_dialog.update_report(metrics, outcome.diagnostics)
+        self.worker.set_model(outcome.model)
+
         if self.current_run_id:
+            record = AttemptRecord.from_outcome(self.studio.attempt_count, outcome)
+            self.store.append_attempt(self.current_run_id, record)
+            self.store.set_chosen_attempt(self.current_run_id, record.n)
             self.store.save_training(
-                self.current_run_id, self.worker.model, metrics, self.report_dialog.charts.to_png_bytes()
+                self.current_run_id, outcome.model, metrics,
+                self.report_dialog.charts.to_png_bytes(),
             )
-        self._end_busy("Trained (metrics are PLACEHOLDER)")
-        self.btn_train.setEnabled(True)
+
+        self._set_status("Model adopted (metrics are PLACEHOLDER)")
         self.btn_predict.setEnabled(True)
         self.btn_open_report.setEnabled(True)
         self._refresh_step_badges()
@@ -747,6 +705,7 @@ class MainWindow(QMainWindow):
 
     def _end_busy(self, message: str) -> None:
         self.btn_generate.setEnabled(True)
+        self.btn_train.setEnabled(self.worker.matrix is not None)
         self.progress_bar.setValue(100)
         self._set_status(message)
 
@@ -795,6 +754,8 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt override
         self.report_dialog.close()
+        self.studio.shutdown()
+        self.studio.close()
         self.thread.quit()
         self.thread.wait(2000)
         super().closeEvent(event)

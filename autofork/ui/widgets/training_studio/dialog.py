@@ -147,6 +147,13 @@ class TrainingStudioDialog(QDialog):
         return line
 
     def _start_worker(self) -> None:
+        """Build the worker and its thread. The thread starts on first dispatch.
+
+        Starting it here instead would leave a running QThread attached to every
+        Studio ever constructed, and Qt aborts the process when such a thread is
+        destroyed still running — which is what happens whenever the window is
+        dropped without being closed.
+        """
         self.thread = QThread(self)
         self.worker = TrainingWorker()
         self.worker.moveToThread(self.thread)
@@ -154,7 +161,6 @@ class TrainingStudioDialog(QDialog):
         self.worker.epoch.connect(self._on_epoch)
         self.worker.finished.connect(self._on_finished)
         self.worker.failed.connect(self._on_failed)
-        self.thread.start()
 
     # ---- public API ------------------------------------------------------
     @property
@@ -199,6 +205,8 @@ class TrainingStudioDialog(QDialog):
         if direct:
             self.worker.train(self._matrix, tier, self._seed, hyperparams)
         else:
+            if not self.thread.isRunning():
+                self.thread.start()
             self.request_train.emit(self._matrix, tier, self._seed, hyperparams)
 
     def _on_stop(self) -> None:
@@ -260,9 +268,19 @@ class TrainingStudioDialog(QDialog):
             badge.setStyleSheet(BADGE_STATES[state])
             badge.setText("✓" if state == "done" else str(index + 1))
 
+    def shutdown(self) -> None:
+        """Cancel any run in flight and join the worker thread. Idempotent.
+
+        The owner calls this too: a Studio destroyed with its thread still
+        running aborts the process, and closeEvent alone does not fire when the
+        parent window is torn down.
+        """
+        self.worker.cancel()
+        if self.thread.isRunning():
+            self.thread.quit()
+            self.thread.wait(5000)
+
     def closeEvent(self, event) -> None:
         """Stop any run in flight and join the thread before the window goes."""
-        self.worker.cancel()
-        self.thread.quit()
-        self.thread.wait(5000)
+        self.shutdown()
         super().closeEvent(event)

@@ -40,6 +40,19 @@ def test_train_is_disabled_without_a_matrix(qtbot):
     assert dialog.btn_train.isEnabled() is False
 
 
+def test_no_thread_runs_until_a_queued_attempt_is_dispatched(qtbot):
+    """Qt aborts the process when a running QThread is destroyed, and a Studio
+    that is dropped without being closed is destroyed exactly that way."""
+    dialog = TrainingStudioDialog()
+    qtbot.addWidget(dialog)
+    assert dialog.thread.isRunning() is False
+
+
+def test_shutdown_is_safe_before_any_training(studio):
+    studio.shutdown()
+    assert studio.thread.isRunning() is False
+
+
 def test_matrix_enables_training(studio):
     assert studio.btn_train.isEnabled() is True
     assert studio.btn_use.isEnabled() is False
