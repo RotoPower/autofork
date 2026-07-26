@@ -10,6 +10,10 @@ import math
 from dataclasses import dataclass
 from typing import Callable, Literal, Sequence
 
+import numpy as np
+from sklearn.dummy import DummyRegressor
+from sklearn.metrics import mean_absolute_error, r2_score
+
 # Fraction of the training rows held out to monitor convergence.
 VALIDATION_FRACTION = 0.15
 # Epochs without improvement before training stops.
@@ -88,3 +92,62 @@ def assess_convergence(
     if improvement >= PLATEAU_TOL:
         return verdict("still_improving", "Still improving at the epoch limit.")
     return verdict("plateau", "Stopped improving before converging.")
+
+
+def split_validation(
+    n: int, seed: int, fraction: float = VALIDATION_FRACTION
+) -> tuple[np.ndarray, np.ndarray]:
+    """Split row indices into (train, validation). Seeded, so NFR-2 holds.
+
+    Below 5 rows there is nothing meaningful to hold out, so validation is
+    empty and callers fall back to monitoring the training loss.
+    """
+    rng = np.random.default_rng(seed)
+    order = rng.permutation(n)
+    n_val = max(1, int(n * fraction)) if n > 4 else 0
+    return order[n_val:], order[:n_val]
+
+
+class EarlyStopper:
+    """Patience-based early stopping, shared by both tiers.
+
+    Owning this here rather than using sklearn's `early_stopping=True` keeps one
+    definition of "stopped improving" across tiers, and survives the chunked
+    warm-start loop the sklearn tier needs for live progress.
+    """
+
+    def __init__(self, patience: int = PATIENCE, min_delta: float = 1e-6) -> None:
+        self.patience = patience
+        self.min_delta = min_delta
+        self.best = float("inf")
+        self.best_epoch = 0
+        self.wait = 0
+
+    def update(self, epoch: int, loss: float) -> bool:
+        """Record `loss`; return True when the caller should stop."""
+        if loss < self.best - self.min_delta:
+            self.best = loss
+            self.best_epoch = epoch
+            self.wait = 0
+            return False
+        self.wait += 1
+        return self.wait >= self.patience
+
+    @property
+    def improved(self) -> bool:
+        """True when the last update was a new best — snapshot weights now."""
+        return self.wait == 0
+
+
+def baseline_scores(X_train, y_train, X_test, y_test) -> dict:
+    """Score a mean predictor. A model that cannot beat this learned nothing."""
+    y_train = np.asarray(y_train, dtype=float)
+    y_test = np.asarray(y_test, dtype=float)
+    dummy = DummyRegressor(strategy="mean")
+    dummy.fit(np.asarray(X_train, dtype=float), y_train)
+    predicted = np.atleast_2d(dummy.predict(np.asarray(X_test, dtype=float)))
+    return {
+        "r2_test": float(r2_score(y_test, predicted)),
+        "mae_angle": float(mean_absolute_error(y_test[:, 0], predicted[:, 0])),
+        "mae_load": float(mean_absolute_error(y_test[:, 1], predicted[:, 1])),
+    }
