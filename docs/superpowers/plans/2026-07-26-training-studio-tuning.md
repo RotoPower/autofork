@@ -4,13 +4,24 @@
 
 **Goal:** Give the Studio a budgeted automatic search that fills in stage 2, so an engineer facing a plateau has something better to do than guess which knob to turn.
 
-**Architecture:** A new pure-core module `core/tuning.py` runs successive halving over the epoch loop phases A–B already established: it samples configurations from the existing `HYPERPARAM_SCHEMA`, trains each for a rung-sized epoch budget through `Regressor.fit(..., on_epoch=...)`, and ranks survivors by their validation loss. `TrainingWorker` gains a `tune` slot that streams one signal per trial and cancels through the same `threading.Event` as ordinary training. The Studio grows two entry points onto that one implementation — a secondary action in the hyperparameter panel and a suggested action in the verdict banner — plus a cost estimate measured from the engineer's own machine.
+**Architecture:** A new pure-core module `core/tuning.py` runs **random search with successive halving** — the multi-fidelity family the `model-hyperparameter-tuning` skill calls Hyperband — over the epoch loop phases A–B already established. Rung 1 is the skill's "start with random search for initial exploration"; each later rung is the halving step that spends the saved budget on the survivors. Configurations are sampled from the existing `HYPERPARAM_SCHEMA`, trained for a rung-sized epoch budget through `Regressor.fit(..., on_epoch=...)`, and ranked by validation loss. `TrainingWorker` gains a `tune` slot that streams one signal per trial and cancels through the same `threading.Event` as ordinary training. The Studio grows two entry points onto that one implementation — a secondary action in the hyperparameter panel and a suggested action in the verdict banner — plus a cost estimate measured from the engineer's own machine and a top-configurations summary so the search reports what it tried, not just what it picked.
 
 **Tech Stack:** Python 3.12, numpy, scikit-learn, PyTorch, PySide6 (Qt Widgets), pytest + pytest-qt.
 
 ## Global Constraints
 
 - **Source of truth:** `docs/superpowers/specs/2026-07-26-training-studio-design.md`. Section numbers below refer to it.
+- **Method, per the `model-hyperparameter-tuning` skill.** The skill's method list maps onto this feature as follows, and the mapping is a constraint, not a suggestion:
+
+  | Skill method | Here | Why |
+  |---|---|---|
+  | Random search | **adopted** — rung 1 samples `n_configs` configurations | The skill's "start with random search for initial exploration"; it also beats grid search per unit of budget when only two or three parameters matter. |
+  | Hyperband / multi-fidelity | **adopted** — the 25 → 50 → 100 epoch ladder | Screening cheaply and promoting survivors is what keeps the whole search at ~3.5 full runs. |
+  | Grid search | rejected | 3 tiers of choices × 2 log ranges is either coarse or enormous; the skill itself recommends random search for initial exploration. |
+  | Bayesian optimisation (Optuna/TPE) | rejected | Spec section 10 rules it out by name, and it would add a dependency the spec's scope boundary forbids. Revisit only if the ladder proves inadequate on real M5 data. |
+  | Evolutionary / population-based | rejected | Both need far more trials than a desktop run affords. |
+
+- **Follow the skill's search-space and reporting practices:** scale continuous parameters logarithmically (done in `sample_config`); report metrics for the *top* configurations, not only the winner (`top_trials`, Task 2, surfaced in Task 6); and prefer a measured cost signal over a fixed warning.
 - **No new dependencies.** `pyproject.toml` must not change. In particular **no Optuna, MLflow, Weights & Biases, TensorBoard, or SwanLab** — the spec's scope boundary rejects each by name, and automatic tuning is exactly where reaching for one feels tempting. `HalvingRandomSearchCV` is also unusable: `HybridMLPCNN` is not an sklearn estimator.
 - **`core/` imports no Qt.** The ladder, the sampling, and the cost arithmetic are all pure and unit-testable without a `QApplication`.
 - **The rung table is authoritative** (spec section 3): 12 configs × 25 epochs → 4 × 50 → 2 × 100, about 700 epoch-units. It is a table, not a fixed fraction.
@@ -300,7 +311,9 @@ Log-scaled parameters are sampled log-uniformly: a uniform draw over
 - Produces: `TrialRecord(index, rung, hyperparams, epochs, epochs_run, score)`;
   `TuningResult(tier, hyperparams, score, trials, epoch_units, cancelled)`;
   `quick_tune(tier, X, y, seed, n_configs=TUNE_CONFIGS, on_trial=None,
-  should_stop=None) -> TuningResult`.
+  should_stop=None) -> TuningResult`;
+  `top_trials(result, n=3) -> tuple[TrialRecord, ...]`;
+  `format_trial(record) -> str`.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -403,6 +416,45 @@ def test_a_config_count_below_one_is_rejected():
     X, y = small_xy()
     with pytest.raises(ValueError):
         quick_tune("hybrid-mlp-cnn", X, y, seed=1, n_configs=0)
+
+
+def test_top_trials_are_ranked_best_first():
+    """The skill's deliverable is metrics for the top configurations, not just
+    the winner: one good score means nothing without the spread beside it."""
+    X, y = small_xy()
+    result = quick_tune("hybrid-mlp-cnn", X, y, seed=42, n_configs=2)
+    top = top_trials(result, n=3)
+    assert len(top) == 3
+    assert [t.score for t in top] == sorted(t.score for t in top)
+    assert top[0].score == result.score
+
+
+def test_top_trials_never_asks_for_more_than_it_has():
+    X, y = small_xy()
+    result = quick_tune("hybrid-mlp-cnn", X, y, seed=42, n_configs=2)
+    assert len(top_trials(result, n=99)) == len(result.trials)
+
+
+def test_a_trial_formats_as_one_readable_line():
+    X, y = small_xy()
+    result = quick_tune("hybrid-mlp-cnn", X, y, seed=42, n_configs=2)
+    line = format_trial(result.trials[0])
+    assert "lr=" in line
+    assert "loss" in line
+    # Log-scaled values need their exponent, not eight leading zeros.
+    assert "e-" in line or "0." in line
+```
+
+Extend the import added at the start of this task:
+
+```python
+from autofork.core.tuning import (
+    TrialRecord,
+    TuningResult,
+    format_trial,
+    quick_tune,
+    top_trials,
+)
 ```
 
 - [ ] **Step 2: Run the tests to verify they fail**
@@ -463,6 +515,11 @@ def quick_tune(
     validation loss, since both tiers hold a split out. Every trial uses the
     same `seed`, so every trial holds out the same rows and the scores are
     comparable.
+
+    A single held-out split rather than the cross-validation the tuning
+    literature prefers: k-fold would multiply an already 700-epoch budget by k,
+    and the ladder's own promotion step re-tests survivors at a longer budget,
+    which is where a lucky split gets caught.
 
     Returns a proposal, never a model: the engineer still runs stage 3.
     """
@@ -531,12 +588,32 @@ def quick_tune(
         epoch_units=epoch_units,
         cancelled=cancelled,
     )
+
+
+def top_trials(result: TuningResult, n: int = 3) -> tuple[TrialRecord, ...]:
+    """The `n` best trials, best first.
+
+    Reporting the top configurations rather than only the winner is what turns
+    a search into evidence: a winning loss says nothing on its own, and the
+    spread beside it tells the engineer whether the parameter mattered at all.
+    """
+    ranked = sorted(result.trials, key=lambda record: record.score)
+    return tuple(ranked[:n])
+
+
+def format_trial(record: TrialRecord) -> str:
+    """One readable line per trial, for the Studio's search summary."""
+    parts = []
+    for key, value in record.hyperparams.items():
+        # :g keeps a log-scaled 3.7e-05 legible instead of 0.000037.
+        parts.append(f"{key}={value:g}" if isinstance(value, float) else f"{key}={value}")
+    return f"{' · '.join(parts)} → loss {record.score:.4g} ({record.epochs_run} ep)"
 ```
 
 - [ ] **Step 4: Run the tests**
 
 Run: `./.venv/Scripts/python.exe -m pytest tests/test_tuning.py -q`
-Expected: PASS, 24 tests. The training ones take a few seconds each.
+Expected: PASS, 27 tests. The training ones take a few seconds each.
 
 - [ ] **Step 5: Run the whole suite**
 
@@ -547,13 +624,19 @@ Expected: PASS. Nothing calls `quick_tune` yet; the app is unchanged.
 
 ```bash
 git add autofork/core/tuning.py tests/test_tuning.py
-git commit -m "feat(core): successive-halving hyperparameter search
+git commit -m "feat(core): random search with successive halving
 
 quick_tune screens 12 configurations for 25 epochs, carries 4 to 50 and 2
 to 100 - about 700 epoch-units, roughly 3.5 full runs. Each trial is
 scored on the best loss its own epoch history reported, and every trial
 shares the seed, so all trials hold out the same rows and their scores
-are comparable.
+are comparable. A single held-out split rather than k-fold: cross
+validation would multiply the budget by k, and the promotion step already
+re-tests survivors at a longer budget, which is where a lucky split gets
+caught.
+
+top_trials reports the best few rather than only the winner, because a
+winning loss says nothing without the spread beside it.
 
 It proposes and never accepts: the winner is validated against the schema
 and handed back for the engineer to run as an ordinary attempt."
@@ -1253,6 +1336,16 @@ def test_a_search_reports_its_trials(studio):
     assert "4" in studio.tune_status.text()
 
 
+def test_a_search_reports_its_best_configurations(studio):
+    """The skill's deliverable: metrics for the top configurations, not just
+    the one that won."""
+    tune_once(studio)
+    text = studio.tune_status.text()
+    assert "Best configurations:" in text
+    assert text.count("loss") >= 3
+    assert "lr=" in text
+
+
 def test_a_search_does_not_count_as_an_attempt(studio):
     """Tuning proposes; the engineer still runs stage 3 (spec section 3)."""
     tune_once(studio)
@@ -1332,7 +1425,7 @@ Expected: FAIL — `AttributeError: 'TrainingStudioDialog' object has no attribu
 In `autofork/ui/widgets/training_studio/dialog.py`, extend the imports:
 
 ```python
-from autofork.core.tuning import TUNE_CONFIGS
+from autofork.core.tuning import TUNE_CONFIGS, format_trial, top_trials
 ```
 
 Add the two signals beside the existing ones:
@@ -1478,10 +1571,16 @@ Add the three handlers beside `_on_finished`:
         self.model_panel.set_values(result.hyperparams)
         self._next_source = "tuned"
         ending = "stopped early" if result.cancelled else "done"
-        self.tune_status.setText(
+        # The top configurations, not just the winner: a winning loss says
+        # nothing without the runners-up beside it to show the spread.
+        lines = [
             f"Search {ending} · {len(result.trials)} trials · "
-            "hyperparameters filled in — press Train"
-        )
+            f"{result.epoch_units} epochs · press Train to use it",
+            "Best configurations:",
+        ]
+        lines += [f"  {index}. {format_trial(record)}"
+                  for index, record in enumerate(top_trials(result), start=1)]
+        self.tune_status.setText("\n".join(lines))
         self._set_training(False)
 
     def _on_rate(self, seconds_per_epoch: float) -> None:
@@ -1528,7 +1627,7 @@ The `from autofork.core.training import AttemptRecord` import is now unused in
 - [ ] **Step 5: Run the Studio tests**
 
 Run: `./.venv/Scripts/python.exe -m pytest tests/test_training_studio.py -q`
-Expected: PASS, 24 tests.
+Expected: PASS, 25 tests.
 
 - [ ] **Step 6: Run the whole suite**
 
@@ -1546,13 +1645,15 @@ Automatic hyperparameter tuning (spec phase D) is still deferred.
 with:
 
 ```markdown
-Auto-tune (spec phase D) runs a budgeted successive-halving search
+Auto-tune (spec phase D) runs a budgeted random search with successive halving
 (`core/tuning.py`: 12 configs × 25 epochs → 4 × 50 → 2 × 100) from either the
 hyperparameter panel or the verdict banner's plateau advice; it fills stage 2
 and the engineer still presses Train, so the attempt is recorded with
-`source: "tuned"`. The cost estimate multiplies the ladder's 700 epoch-units by
-a seconds-per-epoch measured on this machine, and only above 60 s does the row
-turn amber and ask for a confirming second click.
+`source: "tuned"`. It reports its top configurations, not only the winner. The
+cost estimate multiplies the ladder's 700 epoch-units by a seconds-per-epoch
+measured on this machine, and only above 60 s does the row turn amber and ask
+for a confirming second click. Bayesian optimisation and external tuning
+services stay out by spec decision (sections 10 and Scope boundaries).
 ```
 
 Update the architecture tree, adding the module beside `hyperparams.py`:
