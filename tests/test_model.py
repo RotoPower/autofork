@@ -3,6 +3,7 @@ import pandas as pd
 import pytest
 from autofork.core.matrix import SG_COLUMNS, MATRIX_COLUMNS
 from autofork.core.model import (
+    CHUNK_EPOCHS,
     SklearnPlaceholder,
     split_matrix,
     MODEL_TIER,
@@ -10,6 +11,7 @@ from autofork.core.model import (
     MODEL_TIERS,
 )
 from autofork.core.model_hybrid import HybridMLPCNN, HYBRID_TIER
+from autofork.core.training import EpochUpdate
 
 
 def fake_matrix(n=40):
@@ -84,3 +86,64 @@ def test_factory_unknown_tier_raises():
 
 def test_model_tiers_registry():
     assert set(MODEL_TIERS) == {"sklearn-placeholder", "hybrid-mlp-cnn"}
+
+
+def test_fit_accepts_hyperparameters():
+    df = fake_matrix(60)
+    Xtr, Xte, ytr, yte = split_matrix(df, seed=1)
+    model = SklearnPlaceholder(seed=1, hidden_layer_sizes=(32, 16), max_iter=200)
+    model.fit(Xtr, ytr)
+    assert model.predict(Xte).shape == (len(Xte), 2)
+
+
+def test_on_epoch_receives_updates():
+    df = fake_matrix(60)
+    Xtr, Xte, ytr, yte = split_matrix(df, seed=1)
+    seen: list[EpochUpdate] = []
+    model = SklearnPlaceholder(seed=1, max_iter=200)
+    model.fit(Xtr, ytr, on_epoch=lambda update: (seen.append(update), True)[1])
+    assert seen
+    assert all(isinstance(update, EpochUpdate) for update in seen)
+    assert seen[0].epoch == CHUNK_EPOCHS
+    assert [u.epoch for u in seen] == sorted(u.epoch for u in seen)
+    assert all(u.val_loss is not None for u in seen)
+
+
+def test_on_epoch_returning_false_stops_training():
+    df = fake_matrix(60)
+    Xtr, Xte, ytr, yte = split_matrix(df, seed=1)
+    seen: list[EpochUpdate] = []
+
+    def stop_after_two(update):
+        seen.append(update)
+        return len(seen) < 2
+
+    model = SklearnPlaceholder(seed=1, max_iter=1000)
+    model.fit(Xtr, ytr, on_epoch=stop_after_two)
+    assert len(seen) == 2
+    assert model.predict(Xte).shape == (len(Xte), 2)
+
+
+def test_fit_without_callback_still_works():
+    df = fake_matrix(60)
+    Xtr, Xte, ytr, yte = split_matrix(df, seed=1)
+    model = SklearnPlaceholder(seed=1, max_iter=200)
+    model.fit(Xtr, ytr)
+    assert model.predict(Xte).shape == (len(Xte), 2)
+
+
+def test_never_exceeds_max_iter():
+    df = fake_matrix(60)
+    Xtr, Xte, ytr, yte = split_matrix(df, seed=1)
+    seen: list[EpochUpdate] = []
+    model = SklearnPlaceholder(seed=1, max_iter=20)
+    model.fit(Xtr, ytr, on_epoch=lambda update: (seen.append(update), True)[1])
+    assert seen[-1].epoch <= 20
+
+
+def test_fit_is_reproducible_under_the_same_seed():
+    df = fake_matrix(60)
+    Xtr, Xte, ytr, yte = split_matrix(df, seed=1)
+    a = SklearnPlaceholder(seed=5, max_iter=200); a.fit(Xtr, ytr)
+    b = SklearnPlaceholder(seed=5, max_iter=200); b.fit(Xtr, ytr)
+    np.testing.assert_allclose(a.predict(Xte[:5]), b.predict(Xte[:5]))
