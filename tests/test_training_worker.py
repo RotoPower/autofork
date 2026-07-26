@@ -5,6 +5,7 @@ import pytest
 
 from autofork.core.matrix import MATRIX_COLUMNS
 from autofork.core.training import EpochUpdate, TrainingOutcome
+from autofork.core.tuning import TuningResult
 from autofork.workers.training_worker import TrainingWorker
 
 
@@ -87,6 +88,73 @@ def test_a_matrix_too_small_to_split_fails_clearly(qtbot):
     worker.train(fake_matrix(4), "hybrid-mlp-cnn", 42, {"epochs": 50})
     assert not outcomes
     assert failures[0][1] == "matrix"
+
+
+def collect_tuning(worker):
+    trials, results, failures = [], [], []
+    worker.trial.connect(lambda index, total, record: trials.append((index, total)))
+    worker.tuned.connect(results.append)
+    worker.failed.connect(lambda message, field: failures.append((message, field)))
+    return trials, results, failures
+
+
+def test_tune_streams_trials_then_a_result(qtbot):
+    worker = TrainingWorker()
+    trials, results, failures = collect_tuning(worker)
+    worker.tune(fake_matrix(), "hybrid-mlp-cnn", 42, 2)
+    assert not failures
+    assert trials == [(1, 4), (2, 4), (3, 4), (4, 4)]
+    assert len(results) == 1
+    assert isinstance(results[0], TuningResult)
+    assert results[0].cancelled is False
+
+
+def test_tuning_a_matrix_too_small_to_split_fails_clearly(qtbot):
+    worker = TrainingWorker()
+    _, results, failures = collect_tuning(worker)
+    worker.tune(fake_matrix(4), "hybrid-mlp-cnn", 42, 2)
+    assert not results
+    assert failures[0][1] == "matrix"
+
+
+def test_cancel_stops_the_ladder(qtbot):
+    worker = TrainingWorker()
+    trials, results, failures = collect_tuning(worker)
+    worker.trial.connect(lambda *_: worker.cancel())
+    worker.tune(fake_matrix(), "hybrid-mlp-cnn", 42, 4)
+    assert not failures
+    assert len(results) == 1
+    assert results[0].cancelled is True
+    assert len(results[0].trials) == 1
+
+
+def test_a_cancel_left_over_does_not_stop_the_next_search(qtbot):
+    worker = TrainingWorker()
+    worker.cancel()
+    trials, results, _ = collect_tuning(worker)
+    worker.tune(fake_matrix(), "hybrid-mlp-cnn", 42, 2)
+    assert results[0].cancelled is False
+    assert len(trials) == 4
+
+
+def test_probe_reports_a_positive_rate(qtbot):
+    worker = TrainingWorker()
+    rates = []
+    worker.rate.connect(rates.append)
+    worker.probe_rate(fake_matrix(), "hybrid-mlp-cnn", 42)
+    assert len(rates) == 1
+    assert rates[0] > 0.0
+
+
+def test_probe_on_a_tiny_matrix_reports_nothing_and_does_not_fail(qtbot):
+    """No matrix yet is the normal state on open, not an error worth a dialog."""
+    worker = TrainingWorker()
+    rates, failures = [], []
+    worker.rate.connect(rates.append)
+    worker.failed.connect(lambda message, field: failures.append((message, field)))
+    worker.probe_rate(fake_matrix(4), "hybrid-mlp-cnn", 42)
+    assert rates == []
+    assert failures == []
 
 
 def test_verdict_is_attached_to_the_outcome(qtbot):
