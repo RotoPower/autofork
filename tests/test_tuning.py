@@ -12,11 +12,16 @@ from autofork.core.tuning import (
     TUNE_CONFIGS,
     WARN_SECONDS,
     SEARCH_SPACES,
+    TrialRecord,
+    TuningResult,
     estimate_seconds,
+    format_trial,
     ladder,
     ladder_epoch_units,
     make_study,
+    quick_tune,
     suggest_config,
+    top_trials,
 )
 
 
@@ -129,3 +134,125 @@ def test_the_estimate_scales_with_the_measured_rate():
 
 def test_the_warning_threshold_is_one_minute():
     assert WARN_SECONDS == 60.0
+
+
+def small_xy(n=60):
+    """A learnable relationship, so trials differ in score rather than by luck."""
+    rng = np.random.default_rng(0)
+    X = rng.uniform(0, 100, size=(n, 10))
+    y = np.column_stack([X[:, 0] * 1.5 + 10, X[:, 1] * 0.8 + 5])
+    return X, y
+
+
+def test_quick_tune_returns_a_schema_valid_proposal():
+    X, y = small_xy()
+    result = quick_tune("hybrid-mlp-cnn", X, y, seed=42, n_configs=2)
+    assert isinstance(result, TuningResult)
+    assert result.tier == "hybrid-mlp-cnn"
+    assert validate_hyperparams("hybrid-mlp-cnn", result.hyperparams) == (
+        result.hyperparams
+    )
+    assert result.cancelled is False
+
+
+def test_quick_tune_walks_every_rung():
+    X, y = small_xy()
+    result = quick_tune("hybrid-mlp-cnn", X, y, seed=42, n_configs=2)
+    assert [trial.rung for trial in result.trials] == [1, 1, 2, 3]
+    assert [trial.epochs for trial in result.trials] == [25, 25, 50, 100]
+    assert all(isinstance(trial, TrialRecord) for trial in result.trials)
+
+
+def test_quick_tune_reports_each_trial_with_the_running_total():
+    X, y = small_xy()
+    seen = []
+    quick_tune(
+        "hybrid-mlp-cnn", X, y, seed=42, n_configs=2,
+        on_trial=lambda index, total, record: seen.append((index, total)),
+    )
+    assert seen == [(1, 4), (2, 4), (3, 4), (4, 4)]
+
+
+def test_quick_tune_is_reproducible_under_the_same_seed():
+    X, y = small_xy()
+    a = quick_tune("hybrid-mlp-cnn", X, y, seed=7, n_configs=2)
+    b = quick_tune("hybrid-mlp-cnn", X, y, seed=7, n_configs=2)
+    assert a.hyperparams == b.hyperparams
+    assert [t.score for t in a.trials] == [t.score for t in b.trials]
+
+
+def test_should_stop_ends_the_ladder_and_marks_the_result():
+    X, y = small_xy()
+    result = quick_tune(
+        "hybrid-mlp-cnn", X, y, seed=42, n_configs=4, should_stop=lambda: True
+    )
+    assert result.cancelled is True
+    assert len(result.trials) == 1
+    # A cancelled search still proposes the best it saw.
+    assert validate_hyperparams("hybrid-mlp-cnn", result.hyperparams) == (
+        result.hyperparams
+    )
+
+
+def test_no_trial_exceeds_its_rung_budget():
+    X, y = small_xy()
+    result = quick_tune("hybrid-mlp-cnn", X, y, seed=42, n_configs=2)
+    for trial in result.trials:
+        assert 0 < trial.epochs_run <= trial.epochs
+    assert result.epoch_units <= ladder_epoch_units(2)
+
+
+def test_the_proposal_carries_an_epoch_count_the_ladder_never_searched():
+    X, y = small_xy()
+    result = quick_tune("hybrid-mlp-cnn", X, y, seed=42, n_configs=2)
+    for trial in result.trials:
+        assert "epochs" not in trial.hyperparams
+    assert result.hyperparams["epochs"] == 200  # the schema default
+
+
+def test_the_winning_score_is_the_best_score_seen():
+    X, y = small_xy()
+    result = quick_tune("hybrid-mlp-cnn", X, y, seed=42, n_configs=2)
+    assert result.score == min(trial.score for trial in result.trials)
+
+
+def test_the_sklearn_tier_tunes_too():
+    X, y = small_xy()
+    result = quick_tune("sklearn-placeholder", X, y, seed=42, n_configs=2)
+    assert set(result.hyperparams) == {
+        "hidden_layer_sizes", "learning_rate_init", "alpha", "max_iter"
+    }
+    assert result.hyperparams["max_iter"] == 1000
+
+
+def test_a_config_count_below_one_is_rejected():
+    X, y = small_xy()
+    with pytest.raises(ValueError):
+        quick_tune("hybrid-mlp-cnn", X, y, seed=1, n_configs=0)
+
+
+def test_top_trials_are_ranked_best_first():
+    """The skill's deliverable is metrics for the top configurations, not just
+    the winner: one good score means nothing without the spread beside it."""
+    X, y = small_xy()
+    result = quick_tune("hybrid-mlp-cnn", X, y, seed=42, n_configs=2)
+    top = top_trials(result, n=3)
+    assert len(top) == 3
+    assert [t.score for t in top] == sorted(t.score for t in top)
+    assert top[0].score == result.score
+
+
+def test_top_trials_never_asks_for_more_than_it_has():
+    X, y = small_xy()
+    result = quick_tune("hybrid-mlp-cnn", X, y, seed=42, n_configs=2)
+    assert len(top_trials(result, n=99)) == len(result.trials)
+
+
+def test_a_trial_formats_as_one_readable_line():
+    X, y = small_xy()
+    result = quick_tune("hybrid-mlp-cnn", X, y, seed=42, n_configs=2)
+    line = format_trial(result.trials[0])
+    assert "lr=" in line
+    assert "loss" in line
+    # Log-scaled values need their exponent, not eight leading zeros.
+    assert "e-" in line or "0." in line

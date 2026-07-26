@@ -13,6 +13,7 @@ estimator, so one manual ladder serves both tiers.
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 
 import optuna
 from optuna.samplers import TPESampler
@@ -21,7 +22,9 @@ from autofork.core.hyperparams import (
     HYPERPARAM_SCHEMA,
     TIER_ROLES,
     HyperparamSpec,
+    validate_hyperparams,
 )
+from autofork.core.model import make_regressor
 
 # Configurations the first rung screens, unless the caller says otherwise.
 TUNE_CONFIGS = 12
@@ -102,3 +105,162 @@ def suggest_config(tier: str, trial: optuna.Trial) -> dict:
             # counts, which the ladder owns. Fail loudly rather than guess.
             raise ValueError(f"{tier}.{spec.name}: cannot sample kind {spec.kind!r}")
     return config
+
+
+@dataclass(frozen=True)
+class TrialRecord:
+    """One configuration run for one rung's budget."""
+
+    index: int          # 1-based, across the whole ladder
+    rung: int           # 1-based rung number
+    hyperparams: dict   # the searched parameters only
+    epochs: int         # the rung's budget
+    epochs_run: int     # what early stopping actually used
+    score: float        # best monitored loss; lower is better
+
+
+@dataclass(frozen=True)
+class TuningResult:
+    """What one search proposes, and everything it tried on the way."""
+
+    tier: str
+    hyperparams: dict   # complete and schema-valid — ready for stage 2
+    score: float
+    trials: tuple[TrialRecord, ...]
+    epoch_units: int    # epochs actually run, for reporting against the estimate
+    cancelled: bool
+
+
+def quick_tune(
+    tier: str,
+    X,
+    y,
+    seed: int,
+    n_configs: int = TUNE_CONFIGS,
+    on_trial=None,
+    should_stop=None,
+) -> TuningResult:
+    """Successive halving over `n_configs` TPE-sampled configurations.
+
+    Each trial is scored on the best loss its own epoch history reported —
+    validation loss, since both tiers hold a split out. Every trial uses the
+    same `seed`, so every trial holds out the same rows and the scores are
+    comparable.
+
+    A single held-out split rather than the cross-validation the tuning
+    literature prefers: k-fold would multiply an already 700-epoch budget by k,
+    and the ladder's own promotion step re-tests survivors at a longer budget,
+    which is where a lucky split gets caught.
+
+    Returns a proposal, never a model: the engineer still runs stage 3.
+    """
+    if n_configs < 1:
+        raise ValueError("n_configs must be at least 1")
+
+    study = make_study(seed)
+    rungs = ladder(n_configs)
+    total = sum(size for size, _ in rungs)
+    epoch_key = TIER_ROLES[tier]["epochs"]
+
+    trials: list[TrialRecord] = []
+    survivors: list[dict] = []
+    epoch_units = 0
+    index = 0
+    cancelled = False
+
+    for rung_number, (size, epochs) in enumerate(rungs, start=1):
+        scored: list[tuple[float, dict]] = []
+        available = n_configs if rung_number == 1 else len(survivors)
+        for position in range(min(size, available)):
+            if rung_number == 1:
+                # Ask and tell one at a time, so each configuration is chosen
+                # in light of the previous ones' scores. Asking for all twelve
+                # up front would leave TPE nothing to model.
+                ask = study.ask()
+                config = suggest_config(tier, ask)
+            else:
+                # Later rungs promote configurations that already have a trial.
+                # Telling those again would feed TPE duplicate parameters at a
+                # different budget and distort the model it builds.
+                ask = None
+                config = survivors[position]
+
+            index += 1
+            history: list = []
+
+            def on_epoch(update, _history=history) -> bool:
+                _history.append(update)
+                return not (should_stop is not None and should_stop())
+
+            # The rung budget goes straight to the constructor: it is below the
+            # schema minimum by design, so validate_hyperparams would reject it.
+            model = make_regressor(tier, seed=seed, **{**config, epoch_key: epochs})
+            model.fit(X, y, on_epoch=on_epoch)
+
+            score = min((update.loss for update in history), default=math.inf)
+            epochs_run = history[-1].epoch if history else 0
+            epoch_units += epochs_run
+
+            if ask is not None:
+                if math.isfinite(score):
+                    study.tell(ask, score)
+                else:
+                    # A diverged trial has no usable number; recording it as a
+                    # failure keeps TPE from modelling an infinity.
+                    study.tell(ask, state=optuna.trial.TrialState.FAIL)
+
+            record = TrialRecord(
+                index=index,
+                rung=rung_number,
+                hyperparams=dict(config),
+                epochs=epochs,
+                epochs_run=epochs_run,
+                score=score,
+            )
+            trials.append(record)
+            scored.append((score, config))
+            if on_trial is not None:
+                on_trial(index, total, record)
+            if should_stop is not None and should_stop():
+                cancelled = True
+                break
+        if cancelled:
+            break
+        # Rank on score alone; the configs themselves are unorderable dicts.
+        scored.sort(key=lambda pair: pair[0])
+        survivors = [config for _, config in scored]
+
+    # Best across all rungs rather than only the deepest: a deeper rung almost
+    # always wins on loss anyway, and this still proposes something sensible
+    # when the search was cancelled before reaching one.
+    winner = min(trials, key=lambda record: record.score)
+    return TuningResult(
+        tier=tier,
+        hyperparams=validate_hyperparams(tier, winner.hyperparams),
+        score=winner.score,
+        trials=tuple(trials),
+        epoch_units=epoch_units,
+        cancelled=cancelled,
+    )
+
+
+def top_trials(result: TuningResult, n: int = 3) -> tuple[TrialRecord, ...]:
+    """The `n` best trials, best first.
+
+    Reporting the top configurations rather than only the winner is what turns
+    a search into evidence: a winning loss says nothing on its own, and the
+    spread beside it tells the engineer whether the parameter mattered at all.
+    """
+    ranked = sorted(result.trials, key=lambda record: record.score)
+    return tuple(ranked[:n])
+
+
+def format_trial(record: TrialRecord) -> str:
+    """One readable line per trial, for the Studio's search summary."""
+    parts = []
+    for key, value in record.hyperparams.items():
+        # :g keeps a log-scaled 3.7e-05 legible instead of 0.000037.
+        parts.append(
+            f"{key}={value:g}" if isinstance(value, float) else f"{key}={value}"
+        )
+    return f"{' · '.join(parts)} → loss {record.score:.4g} ({record.epochs_run} ep)"
