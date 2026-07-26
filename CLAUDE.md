@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 F1–F4 core implemented (branch merged 2026-07-22). PySide6 native-Qt app with a
 pure-Python science core, off-thread worker, and file-based per-run persistence.
-208 tests pass. See `docs/superpowers/specs/2026-07-22-autofork-design.md` (design)
+269 tests pass. See `docs/superpowers/specs/2026-07-22-autofork-design.md` (design)
 and `docs/superpowers/plans/2026-07-22-autofork-f1-f4-core.md` (implementation plan).
 
 Polish pass (2026-07-25): per-field input validation incl. non-finite rejection
@@ -31,7 +31,20 @@ Training Studio (2026-07-26): step 2 opens a non-modal cockpit window
 (`TrainingStudioDialog`) running the four-stage workflow — select model → set
 hyperparameters → train → evaluate — with a live loss curve, a Stop button, a
 convergence verdict with baseline gate, and per-run attempt history in
-`run_meta.json`. Automatic hyperparameter tuning (spec phase D) is still deferred.
+`run_meta.json`.
+
+Auto-tune (2026-07-26, spec phase D): `core/tuning.py` runs a budgeted search —
+Optuna's TPE sampler choosing configurations, our successive-halving ladder
+spending the budget (12 configs × 25 epochs → 4 × 50 → 2 × 100 ≈ 700
+epoch-units). Reached from the hyperparameter panel or from the verdict banner's
+plateau advice; it fills stage 2 and reports its top configurations, then the
+engineer presses Train, so the attempt is recorded with `source: "tuned"`. The
+cost estimate multiplies the 700 epoch-units by a seconds-per-epoch measured on
+this machine (a 5-epoch probe before the first attempt, that attempt afterwards);
+only above 60 s does the row turn amber and ask for a confirming second click.
+Optuna is driven through **ask-and-tell** — never `study.optimize()`, never a
+pruner — so the epoch budget stays deterministic (NFR-2), knowable in advance for
+the estimate, and cancellable through `on_epoch`.
 
 ## What AutoFork Is
 
@@ -78,6 +91,7 @@ autofork/
 │   ├── model_hybrid.py  # F3.4/M6: HybridMLPCNN (PyTorch) — CNN(2×5)+MLP → (angle,load)
 │   ├── training.py      # epoch contract (on_epoch), convergence verdict, baseline gate
 │   ├── hyperparams.py   # per-tier hyperparameter schema + validation (NFR-4)
+│   ├── tuning.py        # phase D: Optuna TPE + successive halving + cost estimate
 │   ├── recommend.py     # F3.5/F4: predict, snap, envelope check
 │   └── diagnostics.py   # F4.2: metrics (R²/MAE/RMSE) + plot data
 ├── data/

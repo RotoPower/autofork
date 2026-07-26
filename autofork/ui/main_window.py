@@ -29,7 +29,6 @@ from PySide6.QtWidgets import (
 from autofork.core.envelope import Envelope, EnvelopeError, LOW_ROW_ADVISORY
 from autofork.core.matrix import MATRIX_COLUMNS
 from autofork.core.strain import TargetError, validate_target
-from autofork.core.training import AttemptRecord
 from autofork.data.run_store import RunStore
 from autofork.ui.theme import BADGE_STATES, COLORS, amber_style
 from autofork.ui.widgets.matrix_cloud_3d import MatrixCloudDialog
@@ -617,9 +616,12 @@ class MainWindow(QMainWindow):
         self.worker.set_model(outcome.model)
 
         if self.current_run_id:
-            record = AttemptRecord.from_outcome(self.studio.attempt_count, outcome)
-            self.store.append_attempt(self.current_run_id, record)
-            self.store.set_chosen_attempt(self.current_run_id, record.n)
+            # The Studio already built this record, and it carries whether the
+            # attempt came from a search; rebuilding it here would lose that.
+            record = self.studio.last_attempt_record
+            if record is not None:
+                self.store.append_attempt(self.current_run_id, record)
+                self.store.set_chosen_attempt(self.current_run_id, record.n)
             self.store.save_training(
                 self.current_run_id, outcome.model, metrics,
                 self.report_dialog.charts.to_png_bytes(),
