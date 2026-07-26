@@ -145,7 +145,7 @@ Swapping either must NOT touch the sweep/matrix/worker/UI code.
 |---|---|
 | GUI | `pyside6` (native Qt Widgets, no WebEngine) |
 | Numerics | `numpy`, `pandas`, `scipy` |
-| ML | `scikit-learn`, `joblib` (placeholder tier); `torch` (Hybrid MLP+CNN tier, M6) |
+| ML | `scikit-learn`, `joblib` (placeholder tier); `torch` (Hybrid MLP+CNN tier, M6); `optuna` (TPE sampler behind Auto-tune, phase D) |
 | Charts | `matplotlib` (FigureCanvasQTAgg) |
 | Export | `openpyxl` (Excel) |
 | Dev | `pytest`, `pytest-qt` |
@@ -155,15 +155,18 @@ Fonts: Inter / JetBrains Mono (free fallbacks for DESIGN.md's Geist / Geist Mono
 
 ### Commands
 
-Poetry is invoked via `python -m poetry` in this environment (the on-PATH `poetry.exe`
-points at a removed Python 3.11; Poetry 2.4.1 is installed under Python 3.12).
+Use the **on-PATH `poetry`** (`/d/poetry/bin/poetry`, Poetry 2.4.1 — verified working
+2026-07-26). `python -m poetry` fails for *every* subcommand with `No module named
+poetry.__main__`, so do not use that form; an earlier note here recommending it, and
+claiming the on-PATH binary was broken, was wrong.
 
-- `python -m poetry install` — install deps
-- `python -m poetry run autofork` — launch the app
+- `poetry install` — install deps
+- `poetry add <pkg>` — add a dependency (updates `pyproject.toml` and `poetry.lock`)
+- `poetry run autofork` — launch the app
 - `./.venv/Scripts/python.exe -m pytest` — run tests (single: `... -m pytest tests/test_x.py::test_name`)
 
-> `python -m poetry run pytest` currently fails here with `No module named
-> poetry.__main__`; call the venv interpreter directly as shown above.
+> Call the venv interpreter directly for tests: it is the fastest path and avoids
+> Poetry's environment resolution on every run.
 
 ### Testing note (Windows / PySide6 + pandas)
 
