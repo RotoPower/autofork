@@ -220,6 +220,12 @@ __marimo__/
 # Claude Code
 .claude/
 
+# AI agent tooling
+.agents/
+.codex/
+.gemini/
+.opencode/
+
 # Node
 node_modules/
 
