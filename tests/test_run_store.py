@@ -3,6 +3,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from autofork.core.recommend import Recommendation
+from autofork.core.training import AttemptRecord, ConvergenceVerdict
 from autofork.data.run_store import RunStore
 
 
@@ -95,3 +96,59 @@ def test_make_run_id_is_deterministic(tmp_path):
     store = RunStore(tmp_path)
     rid = store.make_run_id("2026-07-22T14:30:05", "abc123")
     assert rid == "2026-07-22T14-30-05_abc123"
+
+
+def make_record(n, r2=0.9, chosen=False):
+    return AttemptRecord(
+        n=n,
+        tier="hybrid-mlp-cnn",
+        hyperparams={"lr": 0.01, "epochs": 200},
+        metrics={"r2_test": r2, "model_tier": "hybrid-mlp-cnn"},
+        verdict=ConvergenceVerdict("converged", 63, True, "Converged at epoch 63."),
+        epochs_run=63,
+        duration_s=2.3,
+        chosen=chosen,
+    )
+
+
+def test_create_run_starts_with_an_empty_attempt_list(tmp_path):
+    store = RunStore(tmp_path)
+    store.create_run("r1", {}, [1.0] * 10, 42, matrix())
+    meta = json.loads((tmp_path / "r1" / "run_meta.json").read_text(encoding="utf-8"))
+    assert meta["attempts"] == []
+
+
+def test_attempts_append_in_order(tmp_path):
+    store = RunStore(tmp_path)
+    store.create_run("r1", {}, [1.0] * 10, 42, matrix())
+    store.append_attempt("r1", make_record(1, r2=0.2))
+    store.append_attempt("r1", make_record(2, r2=0.9))
+    meta = json.loads((tmp_path / "r1" / "run_meta.json").read_text(encoding="utf-8"))
+    assert [a["n"] for a in meta["attempts"]] == [1, 2]
+    assert meta["attempts"][1]["metrics"]["r2_test"] == 0.9
+    assert meta["attempts"][0]["verdict"]["state"] == "converged"
+
+
+def test_set_chosen_marks_exactly_one_attempt(tmp_path):
+    store = RunStore(tmp_path)
+    store.create_run("r1", {}, [1.0] * 10, 42, matrix())
+    store.append_attempt("r1", make_record(1))
+    store.append_attempt("r1", make_record(2))
+    store.set_chosen_attempt("r1", 2)
+    store.set_chosen_attempt("r1", 1)
+    meta = json.loads((tmp_path / "r1" / "run_meta.json").read_text(encoding="utf-8"))
+    assert [a["chosen"] for a in meta["attempts"]] == [True, False]
+
+
+def test_appending_to_a_run_written_before_attempts_existed(tmp_path):
+    """Older run_meta.json files have no attempts key and must still work."""
+    store = RunStore(tmp_path)
+    store.create_run("r1", {}, [1.0] * 10, 42, matrix())
+    path = tmp_path / "r1" / "run_meta.json"
+    meta = json.loads(path.read_text(encoding="utf-8"))
+    del meta["attempts"]
+    path.write_text(json.dumps(meta), encoding="utf-8")
+
+    store.append_attempt("r1", make_record(1))
+    reloaded = json.loads(path.read_text(encoding="utf-8"))
+    assert len(reloaded["attempts"]) == 1

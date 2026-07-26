@@ -49,6 +49,7 @@ class RunStore:
             "target": list(target),
             "seed": seed,
             "matrix_rows": int(len(matrix_df)),
+            "attempts": [],
             "model_tier": None,
             "trained": False,
             "metrics": None,
@@ -75,6 +76,20 @@ class RunStore:
         meta["trained"] = True
         meta["metrics"] = metrics
         meta["model_tier"] = metrics.get("model_tier")
+        self._write_meta(run_id, meta)
+
+    def append_attempt(self, run_id: str, record) -> None:
+        """Add one training attempt to the run's history."""
+        meta = self._read_meta(run_id)
+        # .setdefault keeps runs written before attempts existed readable.
+        meta.setdefault("attempts", []).append(record.to_dict())
+        self._write_meta(run_id, meta)
+
+    def set_chosen_attempt(self, run_id: str, n: int) -> None:
+        """Mark attempt `n` as the one whose model the run uses. Exactly one wins."""
+        meta = self._read_meta(run_id)
+        for attempt in meta.setdefault("attempts", []):
+            attempt["chosen"] = attempt["n"] == n
         self._write_meta(run_id, meta)
 
     def save_recommendation(self, run_id: str, rec) -> None:
