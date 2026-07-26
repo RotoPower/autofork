@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 F1–F4 core implemented (branch merged 2026-07-22). PySide6 native-Qt app with a
 pure-Python science core, off-thread worker, and file-based per-run persistence.
-42 tests pass. See `docs/superpowers/specs/2026-07-22-autofork-design.md` (design)
+147 tests pass. See `docs/superpowers/specs/2026-07-22-autofork-design.md` (design)
 and `docs/superpowers/plans/2026-07-22-autofork-f1-f4-core.md` (implementation plan).
 
 Polish pass (2026-07-25): per-field input validation incl. non-finite rejection
@@ -18,6 +18,15 @@ channel) with the recommendation highlighted — PRD §10 row A / M6. Lives in i
 non-modal window (`MatrixCloudDialog`), opened via the "3D Cloud →" button on the
 recommendation hero (enabled once a matrix exists). Row B (PyVista fork mesh) remains
 deferred (no CAD asset). See `docs/superpowers/specs/2026-07-25-3d-matrix-cloud-design.md`.
+
+Training core (2026-07-26): `generate_strain()` is now a synthetic strain rosette
+(angle and load both drive the readings), so the matrix carries learnable signal —
+measured R² test moved from −0.75 to +0.95. Both tiers report per-epoch progress
+through an `on_epoch` callback and share one validation split, patience, and
+convergence verdict (`core/training.py`); hyperparameters are declared per tier in
+`core/hyperparams.py`. The hybrid tier trains in mini-batches (16.8 s → 2.3 s).
+Phases A–B of `docs/superpowers/specs/2026-07-26-training-studio-design.md`; the
+Studio window itself (phases C–E) is not built yet.
 
 ## What AutoFork Is
 
@@ -62,6 +71,8 @@ autofork/
 │   ├── matrix.py        # F3.1/3.3: sweep grid → DataFrame (index,angle,load,SG1..SG10)
 │   ├── model.py         # F3.4: Regressor protocol + SklearnPlaceholder + tier registry/make_regressor — SEAM #2
 │   ├── model_hybrid.py  # F3.4/M6: HybridMLPCNN (PyTorch) — CNN(2×5)+MLP → (angle,load)
+│   ├── training.py      # epoch contract (on_epoch), convergence verdict, baseline gate
+│   ├── hyperparams.py   # per-tier hyperparameter schema + validation (NFR-4)
 │   ├── recommend.py     # F3.5/F4: predict, snap, envelope check
 │   └── diagnostics.py   # F4.2: metrics (R²/MAE/RMSE) + plot data
 ├── data/
@@ -112,8 +123,9 @@ Swapping either must NOT touch the sweep/matrix/worker/UI code.
   reproduces the matrix, model, and recommendation. Seed recorded per run.
 - **NFR-3:** each run is one folder under `<repo>/runs/<run_id>/` — `matrix.csv`,
   `model.joblib`, `metrics.json`, `diagnostics.png`, `run_meta.json`.
-- **NFR-4:** invalid envelope/target reported with the offending field; the app never trains
-  or predicts on broken input. `EnvelopeError.field` / `TargetError.field` carry the culprit.
+- **NFR-4:** invalid envelope/target/hyperparameter reported with the offending field; the app
+  never trains or predicts on broken input. `EnvelopeError.field` / `TargetError.field` /
+  `HyperparamError.field` carry the culprit.
 
 ## Stack (Poetry, Python 3.12)
 
@@ -136,7 +148,10 @@ points at a removed Python 3.11; Poetry 2.4.1 is installed under Python 3.12).
 
 - `python -m poetry install` — install deps
 - `python -m poetry run autofork` — launch the app
-- `python -m poetry run pytest` — run tests (single: `... pytest tests/test_x.py::test_name`)
+- `./.venv/Scripts/python.exe -m pytest` — run tests (single: `... -m pytest tests/test_x.py::test_name`)
+
+> `python -m poetry run pytest` currently fails here with `No module named
+> poetry.__main__`; call the venv interpreter directly as shown above.
 
 ### Testing note (Windows / PySide6 + pandas)
 

@@ -1,0 +1,148 @@
+import math
+
+import numpy as np
+import pytest
+
+from autofork.core.training import (
+    ConvergenceVerdict,
+    EarlyStopper,
+    EpochUpdate,
+    assess_convergence,
+    baseline_scores,
+    split_validation,
+)
+
+
+def history(losses, start=1, step=1):
+    return [
+        EpochUpdate(epoch=start + i * step, train_loss=v, val_loss=v, lr=0.01)
+        for i, v in enumerate(losses)
+    ]
+
+
+def test_epoch_update_loss_prefers_validation():
+    assert EpochUpdate(1, 5.0, 2.0, 0.01).loss == 2.0
+
+
+def test_epoch_update_loss_falls_back_to_train():
+    assert EpochUpdate(1, 5.0, None, 0.01).loss == 5.0
+
+
+def test_non_finite_loss_is_diverging():
+    verdict = assess_convergence(history([1.0, math.nan]), max_epochs=100)
+    assert verdict.state == "diverging"
+
+
+def test_rising_loss_is_diverging():
+    verdict = assess_convergence(history([1.0, 0.4, 2.0]), max_epochs=100)
+    assert verdict.state == "diverging"
+
+
+def test_early_stop_with_large_drop_is_converged():
+    verdict = assess_convergence(history([1.0, 0.5, 0.2, 0.2]), max_epochs=100)
+    assert verdict.state == "converged"
+    assert verdict.stopped_epoch == 4
+    assert "4" in verdict.reason
+
+
+def test_early_stop_without_a_large_drop_is_plateau():
+    verdict = assess_convergence(history([1.0, 0.95, 0.94, 0.94]), max_epochs=100)
+    assert verdict.state == "plateau"
+
+
+def test_hitting_the_limit_while_falling_is_still_improving():
+    losses = [1.0 - 0.09 * i for i in range(10)]
+    verdict = assess_convergence(history(losses), max_epochs=10)
+    assert verdict.state == "still_improving"
+
+
+def test_hitting_the_limit_while_flat_is_plateau():
+    losses = [1.0, 0.6] + [0.5] * 8
+    verdict = assess_convergence(history(losses), max_epochs=10)
+    assert verdict.state == "plateau"
+
+
+def test_limit_is_compared_on_epoch_number_not_history_length():
+    """The sklearn tier reports once per 5-epoch chunk (spec section 3)."""
+    losses = [1.0 - 0.09 * i for i in range(10)]
+    verdict = assess_convergence(history(losses, start=5, step=5), max_epochs=50)
+    assert verdict.stopped_epoch == 50
+    assert verdict.state == "still_improving"
+
+
+def test_beats_baseline_is_carried_through():
+    verdict = assess_convergence(
+        history([1.0, 0.2]), max_epochs=100, beats_baseline=False
+    )
+    assert verdict.beats_baseline is False
+
+
+def test_empty_history_raises():
+    with pytest.raises(ValueError):
+        assess_convergence([], max_epochs=10)
+
+
+def test_verdict_is_frozen():
+    verdict = assess_convergence(history([1.0, 0.2]), max_epochs=100)
+    assert isinstance(verdict, ConvergenceVerdict)
+    with pytest.raises(AttributeError):
+        verdict.state = "converged"
+
+
+def test_split_validation_partitions_every_row():
+    train_idx, val_idx = split_validation(100, seed=1)
+    assert len(train_idx) + len(val_idx) == 100
+    assert set(train_idx).isdisjoint(val_idx)
+    assert len(val_idx) == 15
+
+
+def test_split_validation_is_seeded():
+    a_train, a_val = split_validation(50, seed=3)
+    b_train, b_val = split_validation(50, seed=3)
+    np.testing.assert_array_equal(a_train, b_train)
+    np.testing.assert_array_equal(a_val, b_val)
+
+
+def test_split_validation_gives_no_validation_for_tiny_input():
+    train_idx, val_idx = split_validation(4, seed=1)
+    assert len(val_idx) == 0
+    assert len(train_idx) == 4
+
+
+def test_early_stopper_signals_after_patience():
+    stopper = EarlyStopper(patience=3)
+    assert stopper.update(1, 1.0) is False
+    assert stopper.update(2, 1.0) is False
+    assert stopper.update(3, 1.0) is False
+    assert stopper.update(4, 1.0) is True
+
+
+def test_early_stopper_resets_on_improvement():
+    stopper = EarlyStopper(patience=2)
+    stopper.update(1, 1.0)
+    stopper.update(2, 1.0)
+    assert stopper.update(3, 0.5) is False
+    assert stopper.improved is True
+    assert stopper.best == 0.5
+    assert stopper.best_epoch == 3
+
+
+def test_early_stopper_tracks_improvement_flag():
+    stopper = EarlyStopper(patience=5)
+    stopper.update(1, 1.0)
+    assert stopper.improved is True
+    stopper.update(2, 1.0)
+    assert stopper.improved is False
+
+
+def test_baseline_scores_match_a_mean_predictor():
+    rng = np.random.default_rng(0)
+    X_train = rng.normal(size=(50, 10))
+    y_train = rng.normal(size=(50, 2)) + 10.0
+    X_test = rng.normal(size=(20, 10))
+    y_test = rng.normal(size=(20, 2)) + 10.0
+    scores = baseline_scores(X_train, y_train, X_test, y_test)
+    assert set(scores) == {"r2_test", "mae_angle", "mae_load"}
+    assert scores["r2_test"] < 0.1
+    expected_mae = float(np.mean(np.abs(y_test[:, 0] - y_train[:, 0].mean())))
+    assert scores["mae_angle"] == pytest.approx(expected_mae, rel=1e-6)
