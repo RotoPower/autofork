@@ -1,0 +1,33 @@
+{
+  "version": "1.0.0",
+  "installedAt": "2026-07-26T03:59:08.281Z",
+  "skills": [
+    {
+      "category": "13-mlops",
+      "skill": "mlflow",
+      "standalone": false
+    },
+    {
+      "category": "13-mlops",
+      "skill": "swanlab",
+      "standalone": false
+    },
+    {
+      "category": "13-mlops",
+      "skill": "tensorboard",
+      "standalone": false
+    },
+    {
+      "category": "13-mlops",
+      "skill": "weights-and-biases",
+      "standalone": false
+    }
+  ],
+  "agents": [
+    "claude",
+    "codex",
+    "gemini",
+    "opencode",
+    "agents"
+  ]
+}

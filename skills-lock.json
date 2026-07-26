@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "skills": {
+    "Model Hyperparameter Tuning": {
+      "source": "aj-geddes/useful-ai-prompts",
+      "sourceType": "github",
+      "skillPath": "skills/model-hyperparameter-tuning/SKILL.md",
+      "computedHash": "e78c9b81de66a22a62b3dffe5da3fbbb8e9fb30a84ff8479c833c705f45ffe62"
+    },
+    "scikit-learn": {
+      "source": "K-Dense-AI/scientific-agent-skills",
+      "sourceType": "github",
+      "skillPath": "skills/scikit-learn/SKILL.md",
+      "computedHash": "4b14a161b07a61313f66df01cb38b830637cb531f955d7a4851ee7e9807cf8a1"
+    },
+    "shap": {
+      "source": "K-Dense-AI/scientific-agent-skills",
+      "sourceType": "github",
+      "skillPath": "skills/shap/SKILL.md",
+      "computedHash": "2ed0e1b9080d653fee8fd2589bdad9b7b212b1a0ad11d5d40dd32396d89daea4"
+    }
+  }
+}
