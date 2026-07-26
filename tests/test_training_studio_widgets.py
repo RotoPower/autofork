@@ -2,6 +2,7 @@ import pytest
 
 from autofork.core.hyperparams import HyperparamError, Suggestion, defaults_for
 from autofork.core.training import AttemptRecord, ConvergenceVerdict, EpochUpdate
+from autofork.ui.theme import COLORS
 from autofork.ui.widgets.training_studio.attempt_table import AttemptTable
 from autofork.ui.widgets.training_studio.live_chart import LiveLossChart
 from autofork.ui.widgets.training_studio.model_panel import ModelPanel
@@ -227,6 +228,79 @@ def test_an_unparseable_entry_raises_with_its_field(qtbot):
     with pytest.raises(HyperparamError) as excinfo:
         panel.values()
     assert excinfo.value.field == "epochs"
+
+
+def test_the_panel_offers_tuning_with_no_estimate_yet(qtbot):
+    panel = ModelPanel()
+    qtbot.addWidget(panel)
+    assert panel.btn_tune.text() == "Auto-tune"
+    assert "12 configs" in panel.estimate_label.text()
+
+
+def test_a_measured_rate_becomes_a_seconds_estimate(qtbot):
+    panel = ModelPanel()
+    qtbot.addWidget(panel)
+    panel.set_rate(0.02)  # 700 epoch-units -> about 14 s
+    assert "14 s" in panel.estimate_label.text()
+    assert "12 configs" in panel.estimate_label.text()
+
+
+def test_a_short_estimate_starts_tuning_on_the_first_click(qtbot):
+    panel = ModelPanel()
+    qtbot.addWidget(panel)
+    panel.set_rate(0.02)
+    requested = []
+    panel.tune_requested.connect(lambda: requested.append(1))
+    panel.btn_tune.click()
+    assert requested == [1]
+    assert panel.tune_armed is False
+
+
+def test_a_long_estimate_needs_a_second_click(qtbot):
+    """Spec section 3: no fixed 'this may take a while' - only a measured one."""
+    panel = ModelPanel()
+    qtbot.addWidget(panel)
+    panel.set_rate(0.5)  # 700 epoch-units -> 350 s
+    requested = []
+    panel.tune_requested.connect(lambda: requested.append(1))
+
+    panel.btn_tune.click()
+    assert requested == []
+    assert panel.tune_armed is True
+    assert "confirm" in panel.btn_tune.text().lower()
+
+    panel.btn_tune.click()
+    assert requested == [1]
+    assert panel.tune_armed is False
+    assert panel.btn_tune.text() == "Auto-tune"
+
+
+def test_a_long_estimate_is_shown_in_amber(qtbot):
+    panel = ModelPanel()
+    qtbot.addWidget(panel)
+    panel.set_rate(0.5)
+    assert COLORS["amber"] in panel.estimate_label.styleSheet()
+    panel.set_rate(0.02)
+    assert COLORS["amber"] not in panel.estimate_label.styleSheet()
+
+
+def test_a_new_rate_disarms_a_pending_confirmation(qtbot):
+    panel = ModelPanel()
+    qtbot.addWidget(panel)
+    panel.set_rate(0.5)
+    panel.btn_tune.click()
+    assert panel.tune_armed is True
+    panel.set_rate(0.02)
+    assert panel.tune_armed is False
+
+
+def test_disabling_the_inputs_disables_tuning_too(qtbot):
+    panel = ModelPanel()
+    qtbot.addWidget(panel)
+    panel.set_enabled_inputs(False)
+    assert panel.btn_tune.isEnabled() is False
+    panel.set_enabled_inputs(True)
+    assert panel.btn_tune.isEnabled() is True
 
 
 def test_set_error_shows_the_message_and_clear_hides_it(qtbot):
