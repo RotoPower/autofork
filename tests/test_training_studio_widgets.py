@@ -1,5 +1,7 @@
-from autofork.core.training import EpochUpdate
+from autofork.core.hyperparams import Suggestion
+from autofork.core.training import ConvergenceVerdict, EpochUpdate
 from autofork.ui.widgets.training_studio.live_chart import LiveLossChart
+from autofork.ui.widgets.training_studio.verdict_banner import VerdictBanner
 
 
 def update(epoch, loss=1.0):
@@ -51,3 +53,65 @@ def test_non_finite_losses_do_not_crash_the_redraw(qtbot):
     chart.append(EpochUpdate(2, float("inf"), float("nan"), 0.01))
     chart.flush()
     assert chart.point_count == 2
+
+
+def test_banner_starts_blank(qtbot):
+    banner = VerdictBanner()
+    qtbot.addWidget(banner)
+    assert banner.headline_text == ""
+    assert banner.suggestion_visible is False
+
+
+def test_converged_and_beating_baseline_shows_no_suggestion(qtbot):
+    banner = VerdictBanner()
+    qtbot.addWidget(banner)
+    banner.set_verdict(
+        ConvergenceVerdict("converged", 63, True, "Converged at epoch 63."), None
+    )
+    assert "Converged" in banner.headline_text
+    assert banner.suggestion_visible is False
+
+
+def test_below_baseline_says_there_is_no_signal(qtbot):
+    banner = VerdictBanner()
+    qtbot.addWidget(banner)
+    banner.set_verdict(
+        ConvergenceVerdict("converged", 63, False, "Converged at epoch 63."), None
+    )
+    assert "no learnable signal" in banner.headline_text.lower()
+
+
+def test_plateau_offers_its_suggestion(qtbot):
+    banner = VerdictBanner()
+    qtbot.addWidget(banner)
+    suggestion = Suggestion("Lower learning rate", {"lr": 0.003})
+    banner.set_verdict(
+        ConvergenceVerdict("plateau", 200, True, "Stopped improving."), suggestion
+    )
+    assert banner.suggestion_visible is True
+    assert banner.button.text() == "Lower learning rate"
+
+
+def test_clicking_the_suggestion_emits_it(qtbot):
+    banner = VerdictBanner()
+    qtbot.addWidget(banner)
+    suggestion = Suggestion("Increase epochs", {"epochs": 400})
+    banner.set_verdict(
+        ConvergenceVerdict("still_improving", 200, True, "Still improving."), suggestion
+    )
+    received = []
+    banner.suggestion_accepted.connect(received.append)
+    banner.button.click()
+    assert received == [suggestion]
+
+
+def test_clear_blanks_the_banner(qtbot):
+    banner = VerdictBanner()
+    qtbot.addWidget(banner)
+    banner.set_verdict(
+        ConvergenceVerdict("plateau", 200, True, "Stopped improving."),
+        Suggestion("Lower learning rate", {}),
+    )
+    banner.clear()
+    assert banner.headline_text == ""
+    assert banner.suggestion_visible is False
