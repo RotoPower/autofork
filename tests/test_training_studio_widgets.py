@@ -1,5 +1,6 @@
 from autofork.core.hyperparams import Suggestion
-from autofork.core.training import ConvergenceVerdict, EpochUpdate
+from autofork.core.training import AttemptRecord, ConvergenceVerdict, EpochUpdate
+from autofork.ui.widgets.training_studio.attempt_table import AttemptTable
 from autofork.ui.widgets.training_studio.live_chart import LiveLossChart
 from autofork.ui.widgets.training_studio.verdict_banner import VerdictBanner
 
@@ -115,3 +116,56 @@ def test_clear_blanks_the_banner(qtbot):
     banner.clear()
     assert banner.headline_text == ""
     assert banner.suggestion_visible is False
+
+
+def record(n, r2=0.9, state="converged"):
+    return AttemptRecord(
+        n=n,
+        tier="hybrid-mlp-cnn",
+        hyperparams={"lr": 0.01, "epochs": 200},
+        metrics={"r2_test": r2},
+        verdict=ConvergenceVerdict(state, 63, True, "reason"),
+        epochs_run=63,
+        duration_s=2.3,
+    )
+
+
+def test_table_starts_empty(qtbot):
+    table = AttemptTable()
+    qtbot.addWidget(table)
+    assert table.table.rowCount() == 0
+
+
+def test_each_attempt_adds_a_row_newest_first(qtbot):
+    table = AttemptTable()
+    qtbot.addWidget(table)
+    table.add(record(1, r2=0.2))
+    table.add(record(2, r2=0.9))
+    assert table.table.rowCount() == 2
+    assert table.table.item(0, 0).text() == "2"
+
+
+def test_r_squared_is_shown_to_three_decimals(qtbot):
+    table = AttemptTable()
+    qtbot.addWidget(table)
+    table.add(record(1, r2=0.94237))
+    assert table.table.item(0, 3).text() == "0.942"
+
+
+def test_mark_chosen_flags_one_row_only(qtbot):
+    table = AttemptTable()
+    qtbot.addWidget(table)
+    table.add(record(1))
+    table.add(record(2))
+    table.mark_chosen(1)
+    table.mark_chosen(2)
+    texts = [table.table.item(row, 5).text() for row in range(2)]
+    assert texts.count("✓") == 1
+
+
+def test_clear_empties_the_table(qtbot):
+    table = AttemptTable()
+    qtbot.addWidget(table)
+    table.add(record(1))
+    table.clear()
+    assert table.table.rowCount() == 0
