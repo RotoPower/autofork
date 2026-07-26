@@ -1,0 +1,90 @@
+"""Per-epoch training contract and convergence assessment.
+
+Pure Python: no Qt, no torch, no model internals. `core/model.py` imports
+`EpochUpdate` from here; nothing here imports from `core/model.py`, so the
+dependency stays acyclic.
+"""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from typing import Callable, Literal, Sequence
+
+# Fraction of the training rows held out to monitor convergence.
+VALIDATION_FRACTION = 0.15
+# Epochs without improvement before training stops.
+PATIENCE = 20
+# Relative improvement across the trailing window below which a run is flat.
+PLATEAU_TOL = 0.01
+# Share of the history treated as "recent" when judging flatness.
+TRAILING_WINDOW_FRAC = 0.20
+# Best loss must fall to this share of the first epoch's to count as converged.
+CONVERGED_DROP = 0.5
+# Final loss above this multiple of the best is a divergence.
+DIVERGENCE_RATIO = 1.5
+
+
+@dataclass(frozen=True)
+class EpochUpdate:
+    """One epoch's report. `epoch` is the count of epochs completed so far."""
+
+    epoch: int
+    train_loss: float
+    val_loss: float | None
+    lr: float
+
+    @property
+    def loss(self) -> float:
+        """The series convergence is judged on: validation when available."""
+        return self.train_loss if self.val_loss is None else self.val_loss
+
+
+# Returning False stops training and keeps the best weights seen so far.
+EpochCallback = Callable[[EpochUpdate], bool]
+
+VerdictState = Literal["converged", "plateau", "still_improving", "diverging"]
+
+
+@dataclass(frozen=True)
+class ConvergenceVerdict:
+    state: VerdictState
+    stopped_epoch: int
+    beats_baseline: bool
+    reason: str
+
+
+def assess_convergence(
+    history: Sequence[EpochUpdate],
+    max_epochs: int,
+    beats_baseline: bool = True,
+) -> ConvergenceVerdict:
+    """Judge a finished run from its epoch history. Pure — trains nothing."""
+    if not history:
+        raise ValueError("history is empty")
+
+    losses = [update.loss for update in history]
+    stopped_epoch = history[-1].epoch
+
+    def verdict(state: VerdictState, reason: str) -> ConvergenceVerdict:
+        return ConvergenceVerdict(state, stopped_epoch, beats_baseline, reason)
+
+    if any(not math.isfinite(value) for value in losses):
+        return verdict(
+            "diverging", "Loss became non-finite — the step size is too large."
+        )
+
+    best = min(losses)
+    if losses[-1] > DIVERGENCE_RATIO * best:
+        return verdict("diverging", "Loss increased — the step size is too large.")
+
+    if stopped_epoch < max_epochs:
+        if best <= CONVERGED_DROP * losses[0]:
+            return verdict("converged", f"Converged at epoch {stopped_epoch}.")
+        return verdict("plateau", "Stopped improving before converging.")
+
+    window = max(1, int(len(losses) * TRAILING_WINDOW_FRAC))
+    earlier = losses[-window - 1] if len(losses) > window else losses[0]
+    improvement = (earlier - losses[-1]) / abs(earlier) if earlier else 0.0
+    if improvement >= PLATEAU_TOL:
+        return verdict("still_improving", "Still improving at the epoch limit.")
+    return verdict("plateau", "Stopped improving before converging.")
