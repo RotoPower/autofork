@@ -1,0 +1,268 @@
+"""Training Studio — the cockpit for the 4-stage training workflow.
+
+Stages are shown as status, not navigation: the strip marks progress and gates
+buttons, but never forces the engineer to step back and forth. The workflow is
+a loop, and a wizard would hide the previous attempt exactly when it is needed
+for comparison.
+"""
+from __future__ import annotations
+
+from PySide6.QtCore import Qt, QThread, Signal
+from PySide6.QtWidgets import (
+    QDialog,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+from autofork.core.hyperparams import HyperparamError, suggest_next
+from autofork.core.training import AttemptRecord
+from autofork.ui.theme import BADGE_STATES, amber_style
+from autofork.ui.widgets.training_studio.attempt_table import AttemptTable
+from autofork.ui.widgets.training_studio.live_chart import LiveLossChart
+from autofork.ui.widgets.training_studio.model_panel import ModelPanel
+from autofork.ui.widgets.training_studio.verdict_banner import VerdictBanner
+from autofork.workers.training_worker import TrainingWorker
+
+STAGES = ("Select model", "Set hyperparameters", "Train", "Evaluate")
+
+
+def _badge(text: str) -> QLabel:
+    badge = QLabel(text)
+    badge.setObjectName("StepBadge")
+    badge.setFixedSize(24, 24)
+    badge.setAlignment(Qt.AlignCenter)
+    badge.setStyleSheet(BADGE_STATES["idle"])
+    return badge
+
+
+class TrainingStudioDialog(QDialog):
+    request_train = Signal(object, str, int, object)
+    model_accepted = Signal(object)  # TrainingOutcome
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("AutoFork — Training Studio")
+        self.resize(980, 700)
+
+        self._matrix = None
+        self._seed = 42
+        self._attempt_count = 0
+        self._last_outcome = None
+        self._training = False
+
+        self._build_ui()
+        self._start_worker()
+        self._refresh_stages()
+
+    # ---- construction ----------------------------------------------------
+    def _build_ui(self) -> None:
+        self.stage_badges: list[QLabel] = []
+        strip = QHBoxLayout()
+        for position, name in enumerate(STAGES, start=1):
+            badge = _badge(str(position))
+            label = QLabel(name)
+            label.setObjectName("Eyebrow")
+            self.stage_badges.append(badge)
+            strip.addWidget(badge)
+            strip.addWidget(label)
+            if position < len(STAGES):
+                strip.addWidget(QLabel("→"))
+        strip.addStretch(1)
+
+        self.model_panel = ModelPanel()
+        self.btn_train = QPushButton("Train")
+        self.btn_train.setObjectName("Primary")
+        self.btn_train.setEnabled(False)
+        # Wrapped: clicked() would otherwise pass its `checked` bool straight
+        # into `direct`, making the test-only path depend on Qt's argument.
+        self.btn_train.clicked.connect(lambda: self._start_attempt())
+        self.btn_stop = QPushButton("Stop")
+        self.btn_stop.setEnabled(False)
+        self.btn_stop.clicked.connect(self._on_stop)
+
+        rail = QVBoxLayout()
+        rail.addWidget(self.model_panel)
+        rail.addWidget(self.btn_train)
+        rail.addWidget(self.btn_stop)
+        rail.addStretch(1)
+        rail_host = QWidget()
+        rail_host.setLayout(rail)
+        rail_host.setFixedWidth(280)
+
+        self.banner = VerdictBanner()
+        self.banner.suggestion_accepted.connect(self._on_suggestion)
+        self.chart = LiveLossChart()
+        self.attempts = AttemptTable()
+
+        right = QVBoxLayout()
+        right.addWidget(self.banner)
+        right.addWidget(self.chart, 1)
+        history_label = QLabel("ATTEMPT HISTORY")
+        history_label.setObjectName("Eyebrow")
+        right.addWidget(history_label)
+        right.addWidget(self.attempts, 1)
+        right_host = QWidget()
+        right_host.setLayout(right)
+
+        body = QHBoxLayout()
+        body.addWidget(rail_host)
+        body.addWidget(right_host, 1)
+
+        note = QLabel(
+            "⚠ PLACEHOLDER — strain is a synthetic stub (PRD M5). Metrics describe "
+            "the stub's structure, not the physical bench."
+        )
+        note.setWordWrap(True)
+        note.setStyleSheet(amber_style())
+
+        self.btn_use = QPushButton("Use this model")
+        self.btn_use.setObjectName("Primary")
+        self.btn_use.setEnabled(False)
+        self.btn_use.clicked.connect(self._on_use)
+        close_button = QPushButton("Close")
+        close_button.clicked.connect(self.close)
+        footer = QHBoxLayout()
+        footer.addStretch(1)
+        footer.addWidget(close_button)
+        footer.addWidget(self.btn_use)
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(20, 20, 20, 20)
+        outer.setSpacing(12)
+        outer.addLayout(strip)
+        outer.addWidget(self._divider())
+        outer.addLayout(body, 1)
+        outer.addWidget(note)
+        outer.addLayout(footer)
+
+    @staticmethod
+    def _divider() -> QFrame:
+        line = QFrame()
+        line.setFrameShape(QFrame.HLine)
+        line.setFrameShadow(QFrame.Plain)
+        return line
+
+    def _start_worker(self) -> None:
+        self.thread = QThread(self)
+        self.worker = TrainingWorker()
+        self.worker.moveToThread(self.thread)
+        self.request_train.connect(self.worker.train)
+        self.worker.epoch.connect(self._on_epoch)
+        self.worker.finished.connect(self._on_finished)
+        self.worker.failed.connect(self._on_failed)
+        self.thread.start()
+
+    # ---- public API ------------------------------------------------------
+    @property
+    def attempt_count(self) -> int:
+        return self._attempt_count
+
+    def set_matrix(self, df, seed: int) -> None:
+        self._matrix = df
+        self._seed = seed
+        self.btn_train.setEnabled(df is not None)
+        self._refresh_stages()
+
+    def reset(self) -> None:
+        self._attempt_count = 0
+        self._last_outcome = None
+        self.attempts.clear()
+        self.chart.clear()
+        self.banner.clear()
+        self.btn_use.setEnabled(False)
+        self._refresh_stages()
+
+    # ---- actions ---------------------------------------------------------
+    def _start_attempt(self, direct: bool = False) -> None:
+        """Begin one training attempt.
+
+        `direct=True` runs the worker slot on this thread — used by tests so
+        there is no thread to wait on.
+        """
+        if self._matrix is None or self._training:
+            return
+        self.model_panel.clear_error()
+        try:
+            hyperparams = self.model_panel.values()
+        except HyperparamError as exc:
+            self.model_panel.set_error(exc.field, str(exc))
+            return
+
+        self._set_training(True)
+        self.chart.start_attempt(self._attempt_count + 1)
+        self.banner.clear()
+        tier = self.model_panel.tier
+        if direct:
+            self.worker.train(self._matrix, tier, self._seed, hyperparams)
+        else:
+            self.request_train.emit(self._matrix, tier, self._seed, hyperparams)
+
+    def _on_stop(self) -> None:
+        self.worker.cancel()
+        self.btn_stop.setEnabled(False)
+
+    def _on_use(self) -> None:
+        if self._last_outcome is None:
+            return
+        self.attempts.mark_chosen(self._attempt_count)
+        self.model_accepted.emit(self._last_outcome)
+
+    def _on_suggestion(self, suggestion) -> None:
+        self.model_panel.set_values(suggestion.values)
+
+    # ---- worker signals --------------------------------------------------
+    def _on_epoch(self, update) -> None:
+        self.chart.append(update)
+
+    def _on_finished(self, outcome) -> None:
+        self.chart.flush()
+        self._attempt_count += 1
+        self._last_outcome = outcome
+
+        record = AttemptRecord.from_outcome(self._attempt_count, outcome)
+        self.attempts.add(record)
+
+        suggestion = suggest_next(
+            outcome.verdict, outcome.tier, outcome.hyperparams
+        )
+        self.banner.set_verdict(outcome.verdict, suggestion)
+
+        self._set_training(False)
+        self.btn_use.setEnabled(True)
+        self._refresh_stages()
+
+    def _on_failed(self, message: str, field: str) -> None:
+        self._set_training(False)
+        self.model_panel.set_error(field, message)
+        self._refresh_stages()
+
+    # ---- state -----------------------------------------------------------
+    def _set_training(self, training: bool) -> None:
+        self._training = training
+        self.btn_train.setEnabled(not training and self._matrix is not None)
+        self.btn_stop.setEnabled(training)
+        self.model_panel.set_enabled_inputs(not training)
+        self._refresh_stages()
+
+    def _refresh_stages(self) -> None:
+        trained = self._attempt_count > 0
+        states = (
+            "done",
+            "done" if self._matrix is not None else "idle",
+            "active" if self._training else ("done" if trained else "idle"),
+            "done" if trained else "idle",
+        )
+        for index, (badge, state) in enumerate(zip(self.stage_badges, states)):
+            badge.setStyleSheet(BADGE_STATES[state])
+            badge.setText("✓" if state == "done" else str(index + 1))
+
+    def closeEvent(self, event) -> None:
+        """Stop any run in flight and join the thread before the window goes."""
+        self.worker.cancel()
+        self.thread.quit()
+        self.thread.wait(5000)
+        super().closeEvent(event)
