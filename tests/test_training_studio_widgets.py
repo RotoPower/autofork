@@ -122,6 +122,71 @@ def test_clear_blanks_the_banner(qtbot):
     assert banner.suggestion_visible is False
 
 
+def test_a_plateau_offers_tuning_beside_the_suggestion(qtbot):
+    banner = VerdictBanner()
+    qtbot.addWidget(banner)
+    banner.set_verdict(
+        ConvergenceVerdict("plateau", 200, True, "Stopped improving."),
+        Suggestion("Lower learning rate", {"lr": 0.003}),
+    )
+    assert banner.tune_visible is True
+    assert banner.suggestion_visible is True
+
+
+def test_a_converged_run_does_not_offer_tuning(qtbot):
+    banner = VerdictBanner()
+    qtbot.addWidget(banner)
+    banner.set_verdict(
+        ConvergenceVerdict("converged", 63, True, "Converged at epoch 63."), None
+    )
+    assert banner.tune_visible is False
+
+
+def test_a_diverging_run_does_not_offer_tuning(qtbot):
+    """Divergence has one known cause and one known fix - search would waste time."""
+    banner = VerdictBanner()
+    qtbot.addWidget(banner)
+    banner.set_verdict(
+        ConvergenceVerdict("diverging", 40, True, "Loss increased."),
+        Suggestion("Lower learning rate", {"lr": 0.001}),
+    )
+    assert banner.tune_visible is False
+
+
+def test_below_the_baseline_tuning_is_not_offered(qtbot):
+    banner = VerdictBanner()
+    qtbot.addWidget(banner)
+    banner.set_verdict(
+        ConvergenceVerdict("plateau", 200, False, "Stopped improving."),
+        Suggestion("Lower learning rate", {"lr": 0.003}),
+    )
+    assert banner.tune_visible is False
+
+
+def test_clicking_banner_tuning_emits_the_request(qtbot):
+    banner = VerdictBanner()
+    qtbot.addWidget(banner)
+    banner.set_verdict(
+        ConvergenceVerdict("plateau", 200, True, "Stopped improving."),
+        Suggestion("Lower learning rate", {"lr": 0.003}),
+    )
+    requested = []
+    banner.tune_requested.connect(lambda: requested.append(1))
+    banner.btn_tune.click()
+    assert requested == [1]
+
+
+def test_clear_hides_the_tuning_action_too(qtbot):
+    banner = VerdictBanner()
+    qtbot.addWidget(banner)
+    banner.set_verdict(
+        ConvergenceVerdict("plateau", 200, True, "Stopped improving."),
+        Suggestion("Lower learning rate", {"lr": 0.003}),
+    )
+    banner.clear()
+    assert banner.tune_visible is False
+
+
 def record(n, r2=0.9, state="converged"):
     return AttemptRecord(
         n=n,
