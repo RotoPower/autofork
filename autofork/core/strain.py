@@ -54,8 +54,8 @@ def validate_target(target: list[float]) -> None:
             raise TargetError(gauge, f"{gauge} must be a number")
         if not math.isfinite(value):
             raise TargetError(gauge, f"{gauge} must be a finite number")
-        if value < 0:
-            raise TargetError(gauge, f"{gauge} must be >= 0")
+        if value <= 0:
+            raise TargetError(gauge, f"{gauge} must be > 0")
 
 
 def generate_strain(

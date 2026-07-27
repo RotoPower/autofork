@@ -107,6 +107,15 @@ def test_validate_target_rejects_negative_with_gauge_name():
     assert ei.value.field == "SG7"
 
 
+def test_validate_target_rejects_zero():
+    """target[k] is a per-gauge scale factor; 0 yields an all-zero SG_k column."""
+    bad = [100.0] * 10
+    bad[2] = 0.0
+    with pytest.raises(TargetError) as ei:
+        validate_target(bad)
+    assert ei.value.field == "SG3"
+
+
 def test_validate_target_rejects_non_numeric():
     bad = [1.0] * 10
     bad[0] = None
