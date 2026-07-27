@@ -147,3 +147,49 @@ def test_fit_is_reproducible_under_the_same_seed():
     a = SklearnPlaceholder(seed=5, max_iter=200); a.fit(Xtr, ytr)
     b = SklearnPlaceholder(seed=5, max_iter=200); b.fit(Xtr, ytr)
     np.testing.assert_allclose(a.predict(Xte[:5]), b.predict(Xte[:5]))
+
+
+from autofork.core.envelope import Envelope
+from autofork.core.matrix import build_matrix
+
+
+def grid_matrix():
+    """The default envelope -- 13 angle levels x 6 load levels = 78 rows."""
+    return build_matrix(Envelope(30, 150, 10, 0, 100, 20), [100.0] * 10, seed=42)
+
+
+def test_split_holds_out_whole_angle_levels():
+    """No angle level may appear on both sides: that is the leak the random
+    split allowed, where a held-out row kept its neighbours in training."""
+    df = grid_matrix()
+    Xtr, Xte, ytr, yte = split_matrix(df, seed=1)
+    train_angles = set(ytr[:, 0])
+    test_angles = set(yte[:, 0])
+    assert train_angles & test_angles == set()
+
+
+def test_split_holds_out_at_least_two_angle_levels():
+    """One held-out level leaves y_angle constant in test, and r2_score then
+    returns 0.0 for any imperfect prediction regardless of model quality."""
+    df = grid_matrix()
+    _, _, _, yte = split_matrix(df, seed=1)
+    assert len(set(yte[:, 0])) >= 2
+
+
+def test_split_keeps_every_load_level_on_both_sides():
+    """Grouping by angle must not disturb the load axis -- if a load level were
+    held out entirely, r2_load would degenerate the same way."""
+    df = grid_matrix()
+    _, _, ytr, yte = split_matrix(df, seed=1)
+    assert set(ytr[:, 1]) == set(df["load"])
+    assert set(yte[:, 1]) == set(df["load"])
+
+
+def test_split_is_seeded():
+    """NFR-2: same seed, same held-out levels."""
+    df = grid_matrix()
+    a = split_matrix(df, seed=7)[3][:, 0]
+    b = split_matrix(df, seed=7)[3][:, 0]
+    assert set(a) == set(b)
+    other = split_matrix(df, seed=8)[3][:, 0]
+    assert set(a) != set(other) or len(set(a)) == 0
