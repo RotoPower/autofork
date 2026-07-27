@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 F1–F4 core implemented (branch merged 2026-07-22). PySide6 native-Qt app with a
 pure-Python science core, off-thread worker, and file-based per-run persistence.
-273 tests pass. See `docs/superpowers/specs/2026-07-22-autofork-design.md` (design)
+280 tests pass. See `docs/superpowers/specs/2026-07-22-autofork-design.md` (design)
 and `docs/superpowers/plans/2026-07-22-autofork-f1-f4-core.md` (implementation plan).
 
 Polish pass (2026-07-25): per-field input validation incl. non-finite rejection
@@ -57,6 +57,24 @@ target, which produced an all-zero *column*. Angle at `load = 0` is still weakly
 recoverable (MAE ~28°) because the preload is small next to readings at 100 kN;
 closing that needs `LOAD_REF`, deliberately out of scope. See
 `docs/superpowers/specs/2026-07-27-zero-strain-rows-design.md`.
+
+Grid-aware evaluation (2026-07-28): `split_matrix` now holds out whole angle
+levels (grouped holdout, seeded) instead of drawing rows at random — a random
+split on a factorial grid leaves a held-out point's neighbours in training and
+scores grid reproduction rather than interpolation. Grouping is by angle, never
+load: with 6 load levels, load-grouping leaves `y_load` constant in most folds
+and its R² degenerate. `diagnostics.compute_diagnostics()` gained per-target keys
+`r2_angle`, `r2_load`, `max_err_angle`, `max_err_load` (aggregate `r2_test` kept —
+three UI sites and every `run_meta.json` read it); angular error uses the
+wrap-safe `atan2(sin Δ, cos Δ)` form. The baseline gate in `training_worker.py`
+now requires beating the mean predictor on **both** targets, not aggregate R² —
+load is nearly free (R² ~0.999) so an aggregate gate passed a model that learned
+only load. **Known limitation:** predictions at load values *between* the swept
+increments carry roughly 3× the reported `mae_load` (measured 1.19→3.84 kN under
+load-grouping); the reported figure is at load levels the model has seen. Recorded
+here, not computed per-run — while `generate_strain()` is a fixed stub the figure
+cannot move. See
+`docs/superpowers/specs/2026-07-28-grid-aware-evaluation-and-search-budget-design.md`.
 
 ## What AutoFork Is
 
