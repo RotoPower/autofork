@@ -286,3 +286,12 @@ def test_epochs_are_never_searched():
         for extended in (False, True):
             names = {s.name for s in search_specs(tier, extended=extended)}
             assert "epochs" not in names and "max_iter" not in names
+
+
+def test_budget_scales_with_matrix_rows():
+    """A full-size search against a 78-row grid overfits the search itself."""
+    from autofork.core.tuning import configs_for_rows
+    assert configs_for_rows(78) == 15
+    assert configs_for_rows(250) == 30
+    assert configs_for_rows(1000) == 50
+    assert configs_for_rows(5000) == 80

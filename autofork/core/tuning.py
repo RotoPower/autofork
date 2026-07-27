@@ -28,6 +28,19 @@ from autofork.core.model import make_regressor
 
 # Configurations the first rung screens, unless the caller says otherwise.
 TUNE_CONFIGS = 12
+# Configurations to screen, by matrix size. A full-size search against a small
+# grid overfits the search itself, and the wider configurations would carry more
+# parameters than there are training rows.
+ROW_BUDGETS = ((100, 15), (500, 30), (2000, 50))
+MAX_CONFIGS = 80
+
+
+def configs_for_rows(n_rows: int) -> int:
+    """Screening budget for a matrix of `n_rows`."""
+    for limit, configs in ROW_BUDGETS:
+        if n_rows < limit:
+            return configs
+    return MAX_CONFIGS
 # Random trials TPE draws before it starts modelling. Optuna's default is 10,
 # which on a 12-configuration rung would leave only two of them guided.
 TPE_STARTUP_TRIALS = 4
