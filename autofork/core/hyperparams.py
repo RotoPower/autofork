@@ -35,6 +35,10 @@ class HyperparamSpec:
     high: Any = None
     choices: tuple = ()
     help: str = ""
+    # 1 = always searched; 2 = searched only in extended mode; 3 = never searched.
+    # Tier 3 parameters are not declared here at all -- they are constants in the
+    # model classes -- so only 1 and 2 appear.
+    tier: int = 1
 
 
 HYPERPARAM_SCHEMA: dict[str, tuple[HyperparamSpec, ...]] = {
@@ -51,7 +55,7 @@ HYPERPARAM_SCHEMA: dict[str, tuple[HyperparamSpec, ...]] = {
         ),
         HyperparamSpec(
             "alpha", "L2 penalty", "log_float", 1e-4, low=1e-5, high=1e-1,
-            help="Weight regularisation.",
+            help="Weight regularisation.", tier=2,
         ),
         HyperparamSpec(
             "max_iter", "Max epochs", "int", 1000, low=200, high=2000,
@@ -75,7 +79,7 @@ HYPERPARAM_SCHEMA: dict[str, tuple[HyperparamSpec, ...]] = {
         HyperparamSpec(
             "weight_decay", "Weight decay", "log_float", 1e-5,
             low=1e-6, high=1e-2,
-            help="L2 regularisation applied by Adam.",
+            help="L2 regularisation applied by Adam.", tier=2,
         ),
     ),
 }

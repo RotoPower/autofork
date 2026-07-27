@@ -41,13 +41,22 @@ LADDER_DIVISORS = (1, 3, 6)
 # Above this estimate the Studio turns amber and asks for a second click.
 WARN_SECONDS = 60.0
 
-# Every tier's schema minus its epoch parameter, which the ladder owns. Derived
-# rather than hand-listed, so a future tier is searchable the moment it declares
-# its schema and its roles.
-SEARCH_SPACES: dict[str, tuple[HyperparamSpec, ...]] = {
-    tier: tuple(spec for spec in specs if spec.name != TIER_ROLES[tier]["epochs"])
-    for tier, specs in HYPERPARAM_SCHEMA.items()
-}
+def search_specs(tier: str, extended: bool = False) -> tuple[HyperparamSpec, ...]:
+    """The parameters this search may vary, in declaration order.
+
+    Two exclusions. The epoch parameter belongs to the ladder, which sets it per
+    rung. And tier-2 parameters are held at their defaults unless the engineer
+    asks for an extended search: on a budget of ~15 configurations, of which the
+    first few are TPE's random startup, every extra dimension thins the guided
+    draws that remain. Tier-2 parameters stay settable by hand -- they are simply
+    not varied by the search.
+    """
+    epoch_key = TIER_ROLES[tier]["epochs"]
+    max_tier = 2 if extended else 1
+    return tuple(
+        spec for spec in HYPERPARAM_SCHEMA[tier]
+        if spec.name != epoch_key and spec.tier <= max_tier
+    )
 
 
 def ladder(n_configs: int = TUNE_CONFIGS) -> tuple[tuple[int, int], ...]:
@@ -83,10 +92,10 @@ def make_study(seed: int) -> optuna.Study:
     )
 
 
-def suggest_config(tier: str, trial: optuna.Trial) -> dict:
-    """Ask the sampler for one configuration of `tier`'s searched parameters."""
+def suggest_config(specs: tuple[HyperparamSpec, ...], trial: optuna.Trial) -> dict:
+    """Ask the sampler for one configuration of the given searched parameters."""
     config: dict = {}
-    for spec in SEARCH_SPACES[tier]:
+    for spec in specs:
         if spec.kind == "choice":
             # Optuna categoricals must be JSON primitives and several of ours
             # are tuples like (64, 32), so suggest the index and map it back.
@@ -103,7 +112,7 @@ def suggest_config(tier: str, trial: optuna.Trial) -> dict:
         else:
             # "int" is unreachable today: the only int parameters are the epoch
             # counts, which the ladder owns. Fail loudly rather than guess.
-            raise ValueError(f"{tier}.{spec.name}: cannot sample kind {spec.kind!r}")
+            raise ValueError(f"{spec.name}: cannot sample kind {spec.kind!r}")
     return config
 
 
@@ -139,6 +148,7 @@ def quick_tune(
     n_configs: int = TUNE_CONFIGS,
     on_trial=None,
     should_stop=None,
+    extended: bool = False,
 ) -> TuningResult:
     """Successive halving over `n_configs` TPE-sampled configurations.
 
@@ -158,6 +168,7 @@ def quick_tune(
         raise ValueError("n_configs must be at least 1")
 
     study = make_study(seed)
+    specs = search_specs(tier, extended)
     rungs = ladder(n_configs)
     total = sum(size for size, _ in rungs)
     epoch_key = TIER_ROLES[tier]["epochs"]
@@ -177,7 +188,7 @@ def quick_tune(
                 # in light of the previous ones' scores. Asking for all twelve
                 # up front would leave TPE nothing to model.
                 ask = study.ask()
-                config = suggest_config(tier, ask)
+                config = suggest_config(specs, ask)
             else:
                 # Later rungs promote configurations that already have a trial.
                 # Telling those again would feed TPE duplicate parameters at a
