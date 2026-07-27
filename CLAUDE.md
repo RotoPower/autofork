@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 F1–F4 core implemented (branch merged 2026-07-22). PySide6 native-Qt app with a
 pure-Python science core, off-thread worker, and file-based per-run persistence.
-269 tests pass. See `docs/superpowers/specs/2026-07-22-autofork-design.md` (design)
+273 tests pass. See `docs/superpowers/specs/2026-07-22-autofork-design.md` (design)
 and `docs/superpowers/plans/2026-07-22-autofork-f1-f4-core.md` (implementation plan).
 
 Polish pass (2026-07-25): per-field input validation incl. non-finite rejection
@@ -45,6 +45,18 @@ only above 60 s does the row turn amber and ask for a confirming second click.
 Optuna is driven through **ask-and-tell** — never `study.optimize()`, never a
 pruner — so the epoch budget stays deterministic (NFR-2), knowable in advance for
 the estimate, and cancellable through `on_epoch`.
+
+Preload floor (2026-07-27): every term of `shape` used to carry `load_ratio` and
+the noise was multiplicative, so `load = 0` collapsed a row to exact zero — on the
+default envelope, 13 of 78 rows sharing one feature vector while carrying 13
+different angle labels. `shape` now blends in an angle-dependent preload,
+`preload + (1 - preload) * applied` with `PRELOAD_FRAC = 0.15`. The blend form (not
+addition) is load-bearing: it keeps `shape` exactly 1.0 at the reference point, so
+`SG_k ≈ target_k` still holds. `validate_target()` now also rejects a zero gauge
+target, which produced an all-zero *column*. Angle at `load = 0` is still weakly
+recoverable (MAE ~28°) because the preload is small next to readings at 100 kN;
+closing that needs `LOAD_REF`, deliberately out of scope. See
+`docs/superpowers/specs/2026-07-27-zero-strain-rows-design.md`.
 
 ## What AutoFork Is
 
