@@ -25,10 +25,26 @@ def test_generate_returns_ten_non_negative_values():
     assert all(v >= 0.0 for v in out)
 
 
-def test_zero_load_gives_zero_strain():
+def test_zero_load_is_nonzero_and_angle_dependent():
+    """Preload: the fork's own weight and the fixture strain the structure even
+    with the actuator at zero, and how much depends on inclination -- so load=0
+    rows stay informative instead of collapsing to one identical zero vector."""
     target = [100.0] * 10
-    out = generate_strain(30, 0.0, target, np.random.default_rng(1))
-    assert all(v == 0.0 for v in out)
+    at_30 = generate_strain(30, 0.0, target, np.random.default_rng(1))
+    at_90 = generate_strain(90, 0.0, target, np.random.default_rng(1))
+    assert all(v > 0.0 for v in at_30)
+    assert any(abs(a - b) > 1e-6 for a, b in zip(at_30, at_90))
+
+
+def test_preload_keeps_shape_positive():
+    """max(0.0, ...) in generate_strain must stay a numerical guard against an
+    absurd noise draw, never a structural clamp. shape >= preload > 0 always."""
+    target = [100.0] * 10
+    rng = np.random.default_rng(11)
+    for angle in range(0, 360, 15):
+        for load in (0.0, 10.0, 50.0, 100.0):
+            readings = generate_strain(angle, load, target, rng)
+            assert all(v > 0.0 for v in readings), f"clamped at angle={angle} load={load}"
 
 
 def test_angle_changes_the_reading():
