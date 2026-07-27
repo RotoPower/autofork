@@ -148,6 +148,8 @@ def baseline_scores(X_train, y_train, X_test, y_test) -> dict:
     predicted = np.atleast_2d(dummy.predict(np.asarray(X_test, dtype=float)))
     return {
         "r2_test": float(r2_score(y_test, predicted)),
+        "r2_angle": float(r2_score(y_test[:, 0], predicted[:, 0])),
+        "r2_load": float(r2_score(y_test[:, 1], predicted[:, 1])),
         "mae_angle": float(mean_absolute_error(y_test[:, 0], predicted[:, 0])),
         "mae_load": float(mean_absolute_error(y_test[:, 1], predicted[:, 1])),
     }

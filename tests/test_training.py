@@ -145,10 +145,23 @@ def test_baseline_scores_match_a_mean_predictor():
     X_test = rng.normal(size=(20, 10))
     y_test = rng.normal(size=(20, 2)) + 10.0
     scores = baseline_scores(X_train, y_train, X_test, y_test)
-    assert set(scores) == {"r2_test", "mae_angle", "mae_load"}
+    assert set(scores) == {"r2_test", "mae_angle", "mae_load", "r2_angle", "r2_load"}
     assert scores["r2_test"] < 0.1
     expected_mae = float(np.mean(np.abs(y_test[:, 0] - y_train[:, 0].mean())))
     assert scores["mae_angle"] == pytest.approx(expected_mae, rel=1e-6)
+
+
+def test_baseline_reports_each_target_separately():
+    """A mean predictor scores about 0 on both targets. Reporting them apart is
+    what lets the gate refuse a model that learned load and ignored angle."""
+    rng = np.random.default_rng(3)
+    X_train = rng.uniform(0, 10, size=(40, 10))
+    y_train = rng.uniform(0, 100, size=(40, 2))
+    X_test = rng.uniform(0, 10, size=(10, 10))
+    y_test = rng.uniform(0, 100, size=(10, 2))
+    scores = baseline_scores(X_train, y_train, X_test, y_test)
+    assert scores["r2_angle"] < 0.1
+    assert scores["r2_load"] < 0.1
 
 
 def make_outcome(**overrides):

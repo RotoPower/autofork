@@ -146,7 +146,13 @@ class TrainingWorker(QObject):
             metrics["note"] = PLACEHOLDER_NOTE
 
             baseline = baseline_scores(X_train, y_train, X_test, y_test)
-            beats = metrics["r2_test"] > baseline["r2_test"]
+            # Both targets, not the aggregate. Load reaches R2 ~0.999 on this
+            # data while angle is the hard target, so an aggregate gate passes a
+            # model that learned load and nothing else.
+            beats = (
+                metrics["r2_angle"] > baseline["r2_angle"]
+                and metrics["r2_load"] > baseline["r2_load"]
+            )
             max_epochs = hp.get("epochs", hp.get("max_iter", 0))
             verdict = assess_convergence(history, max_epochs, beats)
 
