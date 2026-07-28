@@ -100,9 +100,8 @@ Studio width and attempt history (2026-07-29): the Studio opened at a fixed
 980×700, leaving the attempt table ~654 px where it needed ~990 — five of its six
 columns sat at Qt's ~100 px default, so even `sklearn-placeholder` truncated, and
 the joined hyperparameter string wanted 548 px alone. The dialog now sizes to
-`min(1320, avail−40) × min(860, avail−60)` (the `main_window.py` clamp), the
-narrow columns use `ResizeToContents` with the hyperparameters column stretched,
-and that cell renders **one parameter per line**. The newline form is what makes
+`min(1320, avail−40) × min(860, avail−60)` (the `main_window.py` clamp), and the
+hyperparameters cell renders **one parameter per line**. The newline form is what makes
 it fit; the width is what stops it crowding. Rows go from ~30 px to 79 px, and
 letting stretch alone divide the height left the loss curve 163 px tall — axis
 labels, ticks and legend cost a fixed ~110 px whatever the height, so the plot
@@ -112,7 +111,17 @@ cost:** 2–3 attempts visible where ~10 were, and the table scrolls — a scrol
 table is still usable, a squeezed plot is not.
 `add()` must call `resizeRowsToContents()`: Qt does not
 grow a row for embedded newlines, and rows carry explicit heights that shift on
-insert, so resizing row 0 alone would silently break. See
+insert, so resizing row 0 alone would silently break.
+Columns are `#, Model, Hyperparameters, R² test, MAE, RMSE, Verdict, Used`, with
+`MAE`/`RMSE` carrying both targets on their own line (`8.42°` over `1.19 kN`) and
+`—` for attempts predating those metrics. Widths are **computed, not delegated**:
+`_fit_columns()` gives each column its natural width plus an equal share of the
+surplus (35 px each at 1320 px), because handing the surplus to one stretched
+section made that column gape while the rest stayed cramped. It needs a
+reentrancy guard — setting widths adds or drops a scrollbar, which resizes the
+viewport, which lands back in `_fit_columns`. Address columns through the
+`HYPERPARAMS`/`USED` constants, never a literal index; the order has moved once
+already and broke two tests pinned to column 5. See
 `docs/superpowers/specs/2026-07-29-training-studio-width-design.md`.
 
 ## What AutoFork Is

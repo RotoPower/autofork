@@ -3,7 +3,7 @@ import pytest
 from autofork.core.hyperparams import HyperparamError, Suggestion, defaults_for
 from autofork.core.training import AttemptRecord, ConvergenceVerdict, EpochUpdate
 from autofork.ui.theme import COLORS
-from autofork.ui.widgets.training_studio.attempt_table import AttemptTable
+from autofork.ui.widgets.training_studio.attempt_table import COLUMNS, AttemptTable
 from autofork.ui.widgets.training_studio.live_chart import LiveLossChart
 from autofork.ui.widgets.training_studio.model_panel import ModelPanel
 from autofork.ui.widgets.training_studio.verdict_banner import VerdictBanner
@@ -187,12 +187,29 @@ def test_clear_hides_the_tuning_action_too(qtbot):
     assert banner.tune_visible is False
 
 
-def record(n, r2=0.9, state="converged"):
+def record(
+    n,
+    r2=0.9,
+    state="converged",
+    mae_angle=8.4,
+    mae_load=1.19,
+    rmse_angle=12.06,
+    rmse_load=1.62,
+    metrics=None,
+):
     return AttemptRecord(
         n=n,
         tier="hybrid-mlp-cnn",
         hyperparams={"lr": 0.01, "epochs": 200},
-        metrics={"r2_test": r2},
+        metrics=metrics
+        if metrics is not None
+        else {
+            "r2_test": r2,
+            "mae_angle": mae_angle,
+            "mae_load": mae_load,
+            "rmse_angle": rmse_angle,
+            "rmse_load": rmse_load,
+        },
         verdict=ConvergenceVerdict(state, 63, True, "reason"),
         epochs_run=63,
         duration_s=2.3,
@@ -228,7 +245,8 @@ def test_mark_chosen_flags_one_row_only(qtbot):
     table.add(record(2))
     table.mark_chosen(1)
     table.mark_chosen(2)
-    texts = [table.table.item(row, 5).text() for row in range(2)]
+    used = len(COLUMNS) - 1
+    texts = [table.table.item(row, used).text() for row in range(2)]
     assert texts.count("✓") == 1
 
 
@@ -259,6 +277,59 @@ def test_rows_are_tall_enough_for_every_hyperparameter_line(qtbot):
     line_height = table.table.fontMetrics().height()
     for row in range(table.table.rowCount()):
         assert table.table.rowHeight(row) >= 2 * line_height
+
+
+def test_error_columns_show_both_targets_with_their_units(qtbot):
+    table = AttemptTable()
+    qtbot.addWidget(table)
+    table.add(record(1, mae_angle=8.4, mae_load=1.19, rmse_angle=12.06, rmse_load=1.62))
+    mae = table.table.item(0, COLUMNS.index("MAE"))
+    rmse = table.table.item(0, COLUMNS.index("RMSE"))
+    assert mae.text().splitlines() == ["8.40°", "1.19 kN"]
+    assert rmse.text().splitlines() == ["12.06°", "1.62 kN"]
+
+
+def test_error_columns_fall_back_when_an_old_run_lacks_them(qtbot):
+    """`attempts` recorded before these metrics existed must still render."""
+    table = AttemptTable()
+    qtbot.addWidget(table)
+    table.add(record(1, metrics={"r2_test": 0.9}))
+    assert table.table.item(0, COLUMNS.index("MAE")).text() == "—"
+    assert table.table.item(0, COLUMNS.index("RMSE")).text() == "—"
+
+
+def test_spare_width_is_shared_evenly_instead_of_pooling_in_one_column(qtbot):
+    """The hyperparameters column used to swallow every spare pixel."""
+    table = AttemptTable()
+    qtbot.addWidget(table)
+    table.show()
+    qtbot.waitExposed(table)
+    table.add(record(1))
+    table.resize(1400, 300)
+
+    natural = table._natural_widths()
+    padding = [
+        table.table.columnWidth(column) - natural[column]
+        for column in range(len(COLUMNS))
+    ]
+    # The last column also absorbs the rounding remainder, under one pixel per
+    # column, so the spread is compared across the rest.
+    assert max(padding[:-1]) - min(padding[:-1]) <= 1
+    assert min(padding) > 0
+
+
+def test_columns_keep_their_content_width_when_there_is_no_spare(qtbot):
+    """Narrow viewport: nothing is squeezed, the table scrolls instead."""
+    table = AttemptTable()
+    qtbot.addWidget(table)
+    table.show()
+    qtbot.waitExposed(table)
+    table.add(record(1))
+    table.resize(320, 300)
+
+    natural = table._natural_widths()
+    column = COLUMNS.index("Hyperparameters")
+    assert table.table.columnWidth(column) >= natural[column]
 
 
 def test_hyperparameter_tooltip_carries_the_whole_set(qtbot):

@@ -1,7 +1,9 @@
 """Attempt history — what was tried, and how it went."""
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+import math
+
+from PySide6.QtCore import QEvent, Qt
 from PySide6.QtWidgets import (
     QHeaderView,
     QTableWidget,
@@ -10,7 +12,31 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-COLUMNS = ("#", "Model", "Hyperparameters", "R² test", "Verdict", "Used")
+COLUMNS = ("#", "Model", "Hyperparameters", "R² test", "MAE", "RMSE", "Verdict", "Used")
+
+# Named rather than indexed: the column order has already moved once, and every
+# hard-coded index is a silent mis-render waiting to happen.
+HYPERPARAMS = COLUMNS.index("Hyperparameters")
+USED = COLUMNS.index("Used")
+
+MISSING = "—"
+
+
+def _error_lines(metrics: dict, prefix: str) -> str:
+    """Both targets, one per line, each carrying its own unit.
+
+    Degrees and kilonewtons identify which line is which without a label, so the
+    cell stays two short lines inside a row that is already four lines tall.
+    Returns MISSING for an attempt recorded before these metrics existed —
+    `run_meta.json` files from earlier runs are still read back into this table.
+    """
+    angle = metrics.get(f"{prefix}_angle")
+    load = metrics.get(f"{prefix}_load")
+    if angle is None or load is None:
+        return MISSING
+    if not (math.isfinite(angle) and math.isfinite(load)):
+        return MISSING
+    return f"{angle:.2f}°\n{load:.2f} kN"
 
 
 class AttemptTable(QWidget):
@@ -24,17 +50,60 @@ class AttemptTable(QWidget):
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.table.setSelectionMode(QTableWidget.NoSelection)
         header = self.table.horizontalHeader()
-        # Every column but the hyperparameters takes exactly what its text needs
-        # -- at Qt's ~100px default even a short string like "sklearn-placeholder"
-        # truncated. The window's spare width then pools in the stretched column,
-        # where a longer parameter name from a future tier can use it.
-        for column in (0, 1, 3, 4, 5):
-            header.setSectionResizeMode(column, QHeaderView.ResizeToContents)
-        header.setSectionResizeMode(2, QHeaderView.Stretch)
+        # Interactive, because the widths are ours to compute: ResizeToContents
+        # alone leaves the spare width to a single stretched section, and whichever
+        # section that is ends up a gaping column with its text against one edge.
+        # See _fit_columns.
+        for column in range(len(COLUMNS)):
+            header.setSectionResizeMode(column, QHeaderView.Interactive)
+        # Mops up the rounding remainder of the even split, so the last column
+        # still meets the right edge exactly.
+        header.setStretchLastSection(True)
+        self._fitting = False
+        self.table.viewport().installEventFilter(self)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.table)
+
+    # ---- column widths ---------------------------------------------------
+    def eventFilter(self, watched, event) -> bool:
+        """Refit on viewport resize -- that is when the spare width changes."""
+        if watched is self.table.viewport() and event.type() == QEvent.Resize:
+            self._fit_columns()
+        return super().eventFilter(watched, event)
+
+    def _natural_widths(self) -> list[int]:
+        """What each column needs for its own content and its header label."""
+        header = self.table.horizontalHeader()
+        return [
+            max(self.table.sizeHintForColumn(column), header.sectionSizeHint(column))
+            for column in range(len(COLUMNS))
+        ]
+
+    def _fit_columns(self) -> None:
+        """Size every column to its content, then share the spare width evenly.
+
+        An even share rather than one stretched column: with eight columns whose
+        content spans 36px to 200px, handing the surplus to any single one makes
+        it look broken next to the rest. Spread, it reads as padding.
+
+        When the content is wider than the viewport there is no surplus, every
+        column keeps its natural width, and the table scrolls.
+        """
+        if self._fitting:
+            # Setting widths can add or drop a scrollbar, which resizes the
+            # viewport, which lands back here.
+            return
+        self._fitting = True
+        try:
+            natural = self._natural_widths()
+            spare = self.table.viewport().width() - sum(natural)
+            share = max(0, spare // len(COLUMNS))
+            for column, width in enumerate(natural):
+                self.table.setColumnWidth(column, width + share)
+        finally:
+            self._fitting = False
 
     def add(self, record) -> None:
         """Insert newest-first, so the latest attempt never scrolls out of view."""
@@ -49,6 +118,8 @@ class AttemptTable(QWidget):
             record.tier,
             "\n".join(pairs),
             f"{record.metrics.get('r2_test', float('nan')):.3f}",
+            _error_lines(record.metrics, "mae"),
+            _error_lines(record.metrics, "rmse"),
             record.verdict.state.replace("_", " "),
             "",
         )
@@ -56,10 +127,10 @@ class AttemptTable(QWidget):
             item = QTableWidgetItem(text)
             item.setTextAlignment(
                 Qt.AlignLeft | Qt.AlignTop
-                if column == 2
+                if column == HYPERPARAMS
                 else Qt.AlignCenter
             )
-            if column == 2:
+            if column == HYPERPARAMS:
                 # On a screen too narrow for the full column the lines elide;
                 # the joined form keeps every value reachable on hover.
                 item.setToolTip(" · ".join(pairs))
@@ -70,13 +141,17 @@ class AttemptTable(QWidget):
         # heights with them, so resizing row 0 alone would break the moment
         # insertion order changes.
         self.table.resizeRowsToContents()
+        # A new row can widen a column -- the first hybrid attempt after a
+        # sklearn one, say -- so the split is recomputed, not just inherited.
+        self._fit_columns()
 
     def mark_chosen(self, n: int) -> None:
         for attempt_n, row in self._rows_by_n.items():
-            item = self.table.item(row, len(COLUMNS) - 1)
+            item = self.table.item(row, USED)
             if item is not None:
                 item.setText("✓" if attempt_n == n else "")
 
     def clear(self) -> None:
         self.table.setRowCount(0)
         self._rows_by_n = {}
+        self._fit_columns()

@@ -8,6 +8,7 @@ import pytest
 from autofork.core.hyperparams import defaults_for
 from autofork.core.matrix import MATRIX_COLUMNS
 from autofork.core.training import AttemptRecord, ConvergenceVerdict
+from autofork.ui.widgets.training_studio.attempt_table import COLUMNS
 from autofork.ui.widgets.training_studio.dialog import TrainingStudioDialog
 
 
@@ -134,7 +135,7 @@ def test_use_this_model_emits_the_outcome_and_marks_the_attempt(studio):
     assert len(received) == 1
     assert received[0].model is not None
     chosen = [
-        studio.attempts.table.item(row, 5).text()
+        studio.attempts.table.item(row, len(COLUMNS) - 1).text()
         for row in range(studio.attempts.table.rowCount())
     ]
     assert chosen.count("✓") == 1

@@ -102,17 +102,43 @@ heights with them, so resizing only row 0 would be correct today and quietly
 wrong if insertion order ever changes. It is an O(rows) call on a table holding a
 handful of attempts.
 
-**Column sizing.**
+**Columns.** Two error columns join the set, so it becomes
+`#, Model, Hyperparameters, R² test, MAE, RMSE, Verdict, Used`. `MAE` and `RMSE`
+each carry both targets on their own line — `8.42°` over `1.19 kN` — reading
+`mae_angle` / `mae_load` / `rmse_angle` / `rmse_load` from
+`compute_diagnostics()`. Degrees and kilonewtons say which line is which without
+a label, and a two-line cell is free inside a row already four lines tall. An
+attempt recorded before these metrics existed renders `—`; `run_meta.json` files
+from earlier runs are still read back into this table.
+
+`HYPERPARAMS` and `USED` are module constants derived from `COLUMNS.index(...)`.
+The order has now moved once, and every hard-coded index is a silent mis-render
+waiting to happen — two tests were pinned to a literal column 5 and broke on this
+change.
+
+**Column widths.** Sizing every column to its content leaves spare width that has
+to go somewhere, and a single stretched section is the wrong home for it: at
+1320 px the surplus is ~287 px, which made the Hyperparameters column ~460 px
+with its text against the left edge, or the `Used` column 345 px around one tick.
+So the widths are computed rather than delegated — all sections `Interactive`,
+and `_fit_columns()` gives each column its natural width plus an equal share of
+the surplus:
 
 ```python
-for column in (0, 1, 3, 4, 5):
-    header.setSectionResizeMode(column, QHeaderView.ResizeToContents)
-header.setSectionResizeMode(2, QHeaderView.Stretch)
+natural = [max(sizeHintForColumn(c), header.sectionSizeHint(c)) for c in ...]
+share = max(0, (viewport().width() - sum(natural)) // len(COLUMNS))
 ```
 
-Each narrow column then takes exactly what its text needs, and the window's extra
-width pools as slack in the Hyperparameters column, where a longer parameter name
-from a future tier can use it without a redesign.
+Measured result at 1320 px: 35 px of padding on every column. It runs on viewport
+resize (via an event filter, which is where the new viewport width is actually
+known), after `add()` — a first hybrid attempt after a sklearn one can widen a
+column — and after `clear()`. A reentrancy guard is required: setting widths can
+add or remove a scrollbar, which resizes the viewport, which lands back in
+`_fit_columns`. `stretchLastSection` stays on to absorb the rounding remainder,
+under one pixel per column.
+
+When content exceeds the viewport there is no surplus, every column keeps its
+natural width, and the table scrolls rather than squeezing anything.
 
 **Alignment.** The hyperparameters block moves to `AlignLeft | AlignTop` so it
 starts at the top of the tall row. The five scalar columns keep `AlignCenter`,
@@ -148,3 +174,9 @@ unchanged. New tests:
 - the attempt table's layout stretch factor exceeds the chart's
 - the chart still stands at its minimum height with six attempts in the table —
   the guard on the floor
+- `MAE` and `RMSE` show both targets with their units, and fall back to `—` for a
+  record lacking them
+- the surplus width is shared evenly: padding differs by at most one pixel across
+  columns, and every column has some
+- with a viewport too narrow for the content, no column drops below its natural
+  width
