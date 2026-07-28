@@ -42,7 +42,7 @@ def _badge(text: str) -> QLabel:
 
 class TrainingStudioDialog(QDialog):
     request_train = Signal(object, str, int, object)
-    request_tune = Signal(object, str, int, int)
+    request_tune = Signal(object, str, int, int, bool)
     request_probe = Signal(object, str, int)
     model_accepted = Signal(object)  # TrainingOutcome
 
@@ -274,13 +274,16 @@ class TrainingStudioDialog(QDialog):
         # is 18), and the worker's first trial signal carries the real figure.
         self.tune_status.setText("Searching · starting…")
         tier = self.model_panel.tier
+        extended = self.model_panel.extended
         if direct:
-            self.worker.tune(self._matrix, tier, self._seed, self.tune_configs)
+            self.worker.tune(
+                self._matrix, tier, self._seed, self.tune_configs, extended
+            )
         else:
             if not self.thread.isRunning():
                 self.thread.start()
             self.request_tune.emit(
-                self._matrix, tier, self._seed, self.tune_configs
+                self._matrix, tier, self._seed, self.tune_configs, extended
             )
 
     def _on_stop(self) -> None:

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QFormLayout,
     QLabel,
@@ -61,6 +62,11 @@ class ModelPanel(QWidget):
 
         self.btn_tune = QPushButton("Auto-tune")
         self.btn_tune.clicked.connect(self._on_tune_clicked)
+        self.extended_check = QCheckBox("Extended search")
+        self.extended_check.setToolTip(
+            "Also search secondary parameters. Costs search density — prefer it "
+            "on larger grids."
+        )
         self.estimate_label = QLabel("")
         self.estimate_label.setObjectName("Eyebrow")
         self.estimate_label.setWordWrap(True)
@@ -87,6 +93,7 @@ class ModelPanel(QWidget):
         layout.addWidget(hp_label)
         layout.addWidget(self.form_host)
         layout.addWidget(self.btn_tune)
+        layout.addWidget(self.extended_check)
         layout.addWidget(self.estimate_label)
         layout.addWidget(self.advisory_label)
         layout.addWidget(self.error_label)
@@ -97,6 +104,11 @@ class ModelPanel(QWidget):
     @property
     def tier(self) -> str:
         return self.tier_combo.currentData()
+
+    @property
+    def extended(self) -> bool:
+        """Whether Auto-tune should also vary tier-2 (secondary) parameters."""
+        return self.extended_check.isChecked()
 
     def set_tier(self, tier: str) -> None:
         index = self.tier_combo.findData(tier)
