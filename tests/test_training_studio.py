@@ -5,7 +5,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from autofork.core.hyperparams import defaults_for
 from autofork.core.matrix import MATRIX_COLUMNS
+from autofork.core.training import AttemptRecord, ConvergenceVerdict
 from autofork.ui.widgets.training_studio.dialog import TrainingStudioDialog
 
 
@@ -16,6 +18,19 @@ def fake_matrix(n=80):
     load = sg[:, 1] * 0.8 + 5
     return pd.DataFrame(
         np.column_stack([np.arange(n), angle, load, sg]), columns=MATRIX_COLUMNS
+    )
+
+
+def attempt(n):
+    """One history row, four hyperparameter lines tall."""
+    return AttemptRecord(
+        n=n,
+        tier="sklearn-placeholder",
+        hyperparams=defaults_for("sklearn-placeholder"),
+        metrics={"r2_test": 0.9},
+        verdict=ConvergenceVerdict("converged", 63, True, "reason"),
+        epochs_run=63,
+        duration_s=2.3,
     )
 
 
@@ -54,7 +69,18 @@ def test_default_size_is_wide_but_clamped_to_the_screen(qtbot):
     qtbot.addWidget(dialog)
     avail = dialog.screen().availableGeometry()
     assert dialog.width() == min(1320, avail.width() - 40)
-    assert dialog.height() == min(760, avail.height() - 60)
+    assert dialog.height() == min(860, avail.height() - 60)
+
+
+def test_the_loss_curve_keeps_its_height_against_a_full_table(qtbot):
+    """The chart has a floor; the table is what gives way, by scrolling."""
+    dialog = TrainingStudioDialog()
+    qtbot.addWidget(dialog)
+    dialog.show()
+    qtbot.waitExposed(dialog)
+    for n in range(1, 7):
+        dialog.attempts.add(attempt(n))
+    assert dialog.chart.height() >= dialog.chart.minimumHeight() > 0
 
 
 def test_attempt_history_gets_more_height_than_the_chart(qtbot):

@@ -26,6 +26,12 @@ class LiveLossChart(QWidget):
         self._figure = Figure(figsize=(5, 2.6), tight_layout=True)
         self._axes = self._figure.add_subplot(111)
         self._canvas = FigureCanvasQTAgg(self._figure)
+        # A floor, not a preference. Axis labels, ticks and legend cost a fixed
+        # ~110px whatever the widget height, so below the figure's own 260px the
+        # plot area collapses to a sliver. The canvas has no minimum of its own,
+        # so without this the attempt table squeezes the curve until it is
+        # unreadable. The table degrades gracefully instead -- it scrolls.
+        self.setMinimumHeight(int(self._figure.get_figheight() * self._figure.dpi))
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)

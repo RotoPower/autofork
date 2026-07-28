@@ -100,13 +100,17 @@ Studio width and attempt history (2026-07-29): the Studio opened at a fixed
 980×700, leaving the attempt table ~654 px where it needed ~990 — five of its six
 columns sat at Qt's ~100 px default, so even `sklearn-placeholder` truncated, and
 the joined hyperparameter string wanted 548 px alone. The dialog now sizes to
-`min(1320, avail−40) × min(760, avail−60)` (the `main_window.py` clamp), the
+`min(1320, avail−40) × min(860, avail−60)` (the `main_window.py` clamp), the
 narrow columns use `ResizeToContents` with the hyperparameters column stretched,
 and that cell renders **one parameter per line**. The newline form is what makes
-it fit; the width is what stops it crowding. **Accepted cost:** rows go from ~30 px
-to 79 px, so ~3–4 attempts are visible where ~10 were — the table takes twice the
-chart's vertical share to offset it, which is the most it can take before the
-chart starts clipping. `add()` must call `resizeRowsToContents()`: Qt does not
+it fit; the width is what stops it crowding. Rows go from ~30 px to 79 px, and
+letting stretch alone divide the height left the loss curve 163 px tall — axis
+labels, ticks and legend cost a fixed ~110 px whatever the height, so the plot
+area collapsed. `LiveLossChart` therefore sets a **minimum height** from its own
+`figsize` (260 px); the 1 : 2 stretch now only distributes surplus. **Accepted
+cost:** 2–3 attempts visible where ~10 were, and the table scrolls — a scrolling
+table is still usable, a squeezed plot is not.
+`add()` must call `resizeRowsToContents()`: Qt does not
 grow a row for embedded newlines, and rows carry explicit heights that shift on
 insert, so resizing row 0 alone would silently break. See
 `docs/superpowers/specs/2026-07-29-training-studio-width-design.md`.

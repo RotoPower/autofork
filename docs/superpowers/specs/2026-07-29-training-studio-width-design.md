@@ -51,32 +51,42 @@ form already used in `main_window.py`:
 
 ```python
 avail = self.screen().availableGeometry()
-self.resize(min(1320, avail.width() - 40), min(760, avail.height() - 60))
+self.resize(min(1320, avail.width() - 40), min(860, avail.height() - 60))
 ```
 
-On the target machine this yields 1320×756. The left rail keeps
+On the target machine this yields 1320×756 — the screen, not the ceiling, is the
+binding constraint on height here. The left rail keeps
 `setFixedWidth(280)` — it is a form of four fields and gains nothing from width —
 so every extra pixel lands in the results column.
 
 ### Vertical split
 
-Height is capped by the screen at 756 px. After the stage strip, divider, verdict
-banner, PLACEHOLDER note and footer, the chart and the attempt table share about
-485 px:
+Height is capped by the screen at 756 px (the ceiling is 860, for taller
+monitors). After the stage strip, divider, verdict banner, PLACEHOLDER note and
+footer, the chart and the attempt table share about 490 px.
 
-| chart : table stretch | chart | table | tall rows visible |
-|---|---|---|---|
-| 1 : 1 (current) | ~242 px | ~242 px | ~2.4 |
-| **1 : 2 (chosen)** | ~162 px | ~323 px | **~3.4** |
+Stretch alone was tried first — chart 1, table 2 — and it was wrong. It left the
+curve 163 px tall, and because axis labels, ticks and legend cost a fixed ~110 px
+whatever the height, the plot area collapsed to a sliver. So the split is
+governed by a **floor on the chart**, not by stretch:
 
-So `right.addWidget(self.attempts, 1)` becomes `right.addWidget(self.attempts, 2)`;
-the chart keeps stretch 1. `LiveLossChart` sets no minimum height, so it shrinks
-from its 260 px preferred figure height without clipping, and it matters most
-during a run, when the table is empty.
+```python
+# in LiveLossChart.__init__
+self.setMinimumHeight(int(self._figure.get_figheight() * self._figure.dpi))  # 260
+```
 
-**Accepted cost:** at 88 px per row roughly 3–4 attempts are visible where about
-10 fit today. This is the price of the newline format. 1 : 2 is the largest share
-the table can take without starving the chart.
+The number is the figure's own designed height, read from the figure rather than
+hard-coded, so the two cannot drift apart. `FigureCanvasQTAgg` has no minimum of
+its own, which is why the table could squeeze it at all.
+
+The stretch stays chart 1 : table 2, but it now only distributes *surplus* — on a
+monitor taller than this one the extra height goes mostly to the table. On this
+screen the floor binds: chart 260 px, table ~229 px.
+
+**Accepted cost:** at 79 px per row, 2–3 attempts are visible where about 10 fit
+before, and the table scrolls. The asymmetry is deliberate — a table that scrolls
+is still fully usable, a squeezed plot is not, so the chart gets the guarantee and
+the table gives way.
 
 ### Attempt table
 
@@ -136,3 +146,5 @@ unchanged. New tests:
 - the Studio's default width equals `min(1320, available − 40)` and never exceeds
   the available screen width
 - the attempt table's layout stretch factor exceeds the chart's
+- the chart still stands at its minimum height with six attempts in the table —
+  the guard on the floor

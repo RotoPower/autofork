@@ -52,7 +52,7 @@ class TrainingStudioDialog(QDialog):
         # Wide enough for the attempt table to show its columns untruncated, and
         # clamped to the screen the way the main window is.
         avail = self.screen().availableGeometry()
-        self.resize(min(1320, avail.width() - 40), min(760, avail.height() - 60))
+        self.resize(min(1320, avail.width() - 40), min(860, avail.height() - 60))
 
         self._matrix = None
         self._seed = 42
