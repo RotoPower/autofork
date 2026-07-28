@@ -49,7 +49,10 @@ class TrainingStudioDialog(QDialog):
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self.setWindowTitle("AutoFork — Training Studio")
-        self.resize(980, 700)
+        # Wide enough for the attempt table to show its columns untruncated, and
+        # clamped to the screen the way the main window is.
+        avail = self.screen().availableGeometry()
+        self.resize(min(1320, avail.width() - 40), min(760, avail.height() - 60))
 
         self._matrix = None
         self._seed = 42
@@ -121,7 +124,11 @@ class TrainingStudioDialog(QDialog):
         history_label = QLabel("ATTEMPT HISTORY")
         history_label.setObjectName("Eyebrow")
         right.addWidget(history_label)
-        right.addWidget(self.attempts, 1)
+        # Twice the chart's share: attempt rows are one line per hyperparameter
+        # and so about three times as tall as they used to be. The chart has no
+        # minimum height and matters most while a run is in flight, when the
+        # table is empty anyway.
+        right.addWidget(self.attempts, 2)
         right_host = QWidget()
         right_host.setLayout(right)
 

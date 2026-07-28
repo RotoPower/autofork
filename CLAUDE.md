@@ -96,6 +96,21 @@ separate on/off branch in `suggest_config`. Optuna stays ask-and-tell, no pruner
 (the epoch budget must be knowable in advance and cancellable). See
 `docs/superpowers/specs/2026-07-28-grid-aware-evaluation-and-search-budget-design.md`.
 
+Studio width and attempt history (2026-07-29): the Studio opened at a fixed
+980×700, leaving the attempt table ~654 px where it needed ~990 — five of its six
+columns sat at Qt's ~100 px default, so even `sklearn-placeholder` truncated, and
+the joined hyperparameter string wanted 548 px alone. The dialog now sizes to
+`min(1320, avail−40) × min(760, avail−60)` (the `main_window.py` clamp), the
+narrow columns use `ResizeToContents` with the hyperparameters column stretched,
+and that cell renders **one parameter per line**. The newline form is what makes
+it fit; the width is what stops it crowding. **Accepted cost:** rows go from ~30 px
+to 79 px, so ~3–4 attempts are visible where ~10 were — the table takes twice the
+chart's vertical share to offset it, which is the most it can take before the
+chart starts clipping. `add()` must call `resizeRowsToContents()`: Qt does not
+grow a row for embedded newlines, and rows carry explicit heights that shift on
+insert, so resizing row 0 alone would silently break. See
+`docs/superpowers/specs/2026-07-29-training-studio-width-design.md`.
+
 ## What AutoFork Is
 
 Desktop **analysis and recommendation** app (PySide6) for a front-fork durability

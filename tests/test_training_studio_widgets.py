@@ -240,6 +240,38 @@ def test_clear_empties_the_table(qtbot):
     assert table.table.rowCount() == 0
 
 
+def test_hyperparameters_are_one_per_line(qtbot):
+    table = AttemptTable()
+    qtbot.addWidget(table)
+    table.add(record(1))
+    assert table.table.item(0, 2).text().splitlines() == [
+        "lr=0.01",
+        "epochs=200",
+    ]
+
+
+def test_rows_are_tall_enough_for_every_hyperparameter_line(qtbot):
+    """Guards the resizeRowsToContents() call: without it the lines are clipped."""
+    table = AttemptTable()
+    qtbot.addWidget(table)
+    table.add(record(1))
+    table.add(record(2))
+    line_height = table.table.fontMetrics().height()
+    for row in range(table.table.rowCount()):
+        assert table.table.rowHeight(row) >= 2 * line_height
+
+
+def test_hyperparameter_tooltip_carries_the_whole_set(qtbot):
+    """The narrow-screen fallback: elided lines stay reachable on hover."""
+    table = AttemptTable()
+    qtbot.addWidget(table)
+    table.add(record(1))
+    tooltip = table.table.item(0, 2).toolTip()
+    assert "lr=0.01" in tooltip
+    assert "epochs=200" in tooltip
+    assert "\n" not in tooltip
+
+
 def test_panel_starts_on_the_sklearn_tier_with_its_defaults(qtbot):
     panel = ModelPanel()
     qtbot.addWidget(panel)

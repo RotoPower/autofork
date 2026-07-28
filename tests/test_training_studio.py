@@ -49,6 +49,27 @@ def test_no_thread_runs_until_a_queued_attempt_is_dispatched(qtbot):
     assert dialog.thread.isRunning() is False
 
 
+def test_default_size_is_wide_but_clamped_to_the_screen(qtbot):
+    dialog = TrainingStudioDialog()
+    qtbot.addWidget(dialog)
+    avail = dialog.screen().availableGeometry()
+    assert dialog.width() == min(1320, avail.width() - 40)
+    assert dialog.height() == min(760, avail.height() - 60)
+
+
+def test_attempt_history_gets_more_height_than_the_chart(qtbot):
+    """Rows are four lines tall, so the table needs the larger share."""
+    dialog = TrainingStudioDialog()
+    qtbot.addWidget(dialog)
+    layout = dialog.attempts.parentWidget().layout()
+    stretch = {
+        layout.itemAt(i).widget(): layout.stretch(i)
+        for i in range(layout.count())
+        if layout.itemAt(i).widget() is not None
+    }
+    assert stretch[dialog.attempts] > stretch[dialog.chart]
+
+
 def test_shutdown_is_safe_before_any_training(studio):
     studio.shutdown()
     assert studio.thread.isRunning() is False
