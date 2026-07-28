@@ -76,6 +76,26 @@ here, not computed per-run — while `generate_strain()` is a fixed stub the fig
 cannot move. See
 `docs/superpowers/specs/2026-07-28-grid-aware-evaluation-and-search-budget-design.md`.
 
+Search budget and tiers (2026-07-28): Auto-tune now spends its budget on fewer
+dimensions and scales to the data. `HyperparamSpec` carries a `tier` (1 = always
+searched, 2 = secondary); `search_specs(tier, extended)` varies tier 1 only by
+default — on ~15 configs, of which 4 are TPE's random startup, every extra
+dimension thins the guided draws — and an "Extended search" checkbox opts into
+tier 2 (`alpha`, `weight_decay`). `configs_for_rows(n)` scales the screening budget
+15→30→50→80 by matrix size. `n_params(tier, hp)` powers a **parameter ceiling**
+(`PARAMS_PER_ROW = 10`): in `quick_tune` it fails over-parameterised trials so TPE
+avoids them, and the model panel shows a non-blocking amber advisory. The ceiling
+is a **preference, never a mandate** — `budget_applies` disables the tuner filter
+when no configuration in the tier's space fits (the default 78-row case: ceiling
+620, cheapest config 914), else the search would deadlock on the app's own
+defaults; the panel advisory carries the message instead. For `hybrid-mlp-cnn`
+`_Net` is fixed-architecture so the count is constant — advises, never
+discriminates. Range fixes: `lr` ceiling 1e-1→1e-2 (Adam instability), `batch_size`
+(16,32,64,128)→(8,16,32,64) for small grids, `weight_decay` reaches exact 0.0 via a
+separate on/off branch in `suggest_config`. Optuna stays ask-and-tell, no pruner
+(the epoch budget must be knowable in advance and cancellable). See
+`docs/superpowers/specs/2026-07-28-grid-aware-evaluation-and-search-budget-design.md`.
+
 ## What AutoFork Is
 
 Desktop **analysis and recommendation** app (PySide6) for a front-fork durability
