@@ -113,10 +113,11 @@ table is still usable, a squeezed plot is not.
 grow a row for embedded newlines, and rows carry explicit heights that shift on
 insert, so resizing row 0 alone would silently break.
 Columns are `#, Model, Hyperparameters, R² test, MAE, RMSE, Verdict, Used`, with
-`MAE`/`RMSE` carrying both targets on their own line (`8.42°` over `1.19 kN`) and
-`—` for attempts predating those metrics. Widths are **computed, not delegated**:
-`_fit_columns()` gives each column its natural width plus an equal share of the
-surplus (35 px each at 1320 px), because handing the surplus to one stretched
+`MAE`/`RMSE` carrying both targets on their own labelled line (`angle = 8.42°`
+over `load = 1.19 kN`) and `—` for attempts predating those metrics. Widths are
+**computed, not delegated**: `_fit_columns()` gives each column its natural width
+plus an equal share of the
+surplus (26 px each at 1320 px), because handing the surplus to one stretched
 section made that column gape while the rest stayed cramped. It needs a
 reentrancy guard — setting widths adds or drops a scrollbar, which resizes the
 viewport, which lands back in `_fit_columns`. Address columns through the

@@ -23,10 +23,13 @@ MISSING = "—"
 
 
 def _error_lines(metrics: dict, prefix: str) -> str:
-    """Both targets, one per line, each carrying its own unit.
+    """Both targets, one labelled line each, carrying its own unit.
 
-    Degrees and kilonewtons identify which line is which without a label, so the
-    cell stays two short lines inside a row that is already four lines tall.
+    Named rather than left to the reader to infer from ° versus kN: the two
+    columns sit side by side and an unlabelled pair of numbers is only legible to
+    someone who already knows the convention. The `label = value` form matches the
+    hyperparameters cell in the same row.
+
     Returns MISSING for an attempt recorded before these metrics existed —
     `run_meta.json` files from earlier runs are still read back into this table.
     """
@@ -36,7 +39,7 @@ def _error_lines(metrics: dict, prefix: str) -> str:
         return MISSING
     if not (math.isfinite(angle) and math.isfinite(load)):
         return MISSING
-    return f"{angle:.2f}°\n{load:.2f} kN"
+    return f"angle = {angle:.2f}°\nload = {load:.2f} kN"
 
 
 class AttemptTable(QWidget):

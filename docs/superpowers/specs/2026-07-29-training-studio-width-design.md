@@ -104,10 +104,13 @@ handful of attempts.
 
 **Columns.** Two error columns join the set, so it becomes
 `#, Model, Hyperparameters, R² test, MAE, RMSE, Verdict, Used`. `MAE` and `RMSE`
-each carry both targets on their own line — `8.42°` over `1.19 kN` — reading
-`mae_angle` / `mae_load` / `rmse_angle` / `rmse_load` from
-`compute_diagnostics()`. Degrees and kilonewtons say which line is which without
-a label, and a two-line cell is free inside a row already four lines tall. An
+each carry both targets on their own labelled line — `angle = 8.42°` over
+`load = 1.19 kN` — reading `mae_angle` / `mae_load` / `rmse_angle` / `rmse_load`
+from `compute_diagnostics()`. The targets are named rather than left to be
+inferred from ° versus kN: the two columns sit side by side, and an unlabelled
+pair of numbers is legible only to a reader who already knows the convention. The
+`label = value` form matches the hyperparameters cell in the same row. A two-line
+cell is free inside a row already four lines tall. An
 attempt recorded before these metrics existed renders `—`; `run_meta.json` files
 from earlier runs are still read back into this table.
 
@@ -129,7 +132,7 @@ natural = [max(sizeHintForColumn(c), header.sectionSizeHint(c)) for c in ...]
 share = max(0, (viewport().width() - sum(natural)) // len(COLUMNS))
 ```
 
-Measured result at 1320 px: 35 px of padding on every column. It runs on viewport
+Measured result at 1320 px: 26 px of padding on every column. It runs on viewport
 resize (via an event filter, which is where the new viewport width is actually
 known), after `add()` — a first hybrid attempt after a sklearn one can widen a
 column — and after `clear()`. A reentrancy guard is required: setting widths can

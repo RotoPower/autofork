@@ -285,8 +285,8 @@ def test_error_columns_show_both_targets_with_their_units(qtbot):
     table.add(record(1, mae_angle=8.4, mae_load=1.19, rmse_angle=12.06, rmse_load=1.62))
     mae = table.table.item(0, COLUMNS.index("MAE"))
     rmse = table.table.item(0, COLUMNS.index("RMSE"))
-    assert mae.text().splitlines() == ["8.40°", "1.19 kN"]
-    assert rmse.text().splitlines() == ["12.06°", "1.62 kN"]
+    assert mae.text().splitlines() == ["angle = 8.40°", "load = 1.19 kN"]
+    assert rmse.text().splitlines() == ["angle = 12.06°", "load = 1.62 kN"]
 
 
 def test_error_columns_fall_back_when_an_old_run_lacks_them(qtbot):
