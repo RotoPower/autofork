@@ -92,6 +92,51 @@ def specs_for(tier: str) -> tuple[HyperparamSpec, ...]:
         raise ValueError(f"unknown model tier: {tier!r}") from None
 
 
+# The reference document's rule of thumb: trainable parameters should stay within
+# ten times the training row count.
+PARAMS_PER_ROW = 10
+
+# Fixed feature/target counts, shared with the model classes.
+_N_INPUTS = 10
+_N_OUTPUTS = 2
+
+_hybrid_param_count: int | None = None
+
+
+def _dense_params(sizes: tuple[int, ...]) -> int:
+    """Trainable parameters of a fully-connected stack with biases."""
+    total = 0
+    for fan_in, fan_out in zip(sizes[:-1], sizes[1:]):
+        total += fan_in * fan_out + fan_out
+    return total
+
+
+def n_params(tier: str, hyperparams: dict) -> int:
+    """Trainable parameter count for a configuration.
+
+    For the sklearn tier it varies with `hidden_layer_sizes`; for the hybrid
+    tier `_Net` is a fixed architecture, so the count is constant and the
+    hyperparameters are ignored. The hybrid number is read from `_Net` itself,
+    not hard-coded, so it cannot drift out of sync with the architecture.
+    """
+    if tier == SKLEARN_TIER:
+        merged = validate_hyperparams(tier, hyperparams)
+        hidden = tuple(merged["hidden_layer_sizes"])
+        return _dense_params((_N_INPUTS, *hidden, _N_OUTPUTS))
+
+    if tier == HYBRID_TIER:
+        global _hybrid_param_count
+        if _hybrid_param_count is None:
+            from autofork.core.model_hybrid import _Net
+
+            _hybrid_param_count = sum(
+                p.numel() for p in _Net().parameters()
+            )
+        return _hybrid_param_count
+
+    raise ValueError(f"unknown model tier: {tier!r}")
+
+
 def defaults_for(tier: str) -> dict:
     return {spec.name: spec.default for spec in specs_for(tier)}
 

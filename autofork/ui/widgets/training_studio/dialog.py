@@ -203,6 +203,7 @@ class TrainingStudioDialog(QDialog):
         self._matrix = df
         self._seed = seed
         self.btn_train.setEnabled(df is not None)
+        self.model_panel.set_rows(len(df) if df is not None else None)
         # Epoch cost scales with the row count, so the old rate no longer holds.
         self._probed = False
         self.model_panel.set_rate(None)

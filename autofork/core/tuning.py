@@ -20,8 +20,10 @@ from optuna.samplers import TPESampler
 
 from autofork.core.hyperparams import (
     HYPERPARAM_SCHEMA,
+    PARAMS_PER_ROW,
     TIER_ROLES,
     HyperparamSpec,
+    n_params,
     validate_hyperparams,
 )
 from autofork.core.model import make_regressor
@@ -70,6 +72,33 @@ def search_specs(tier: str, extended: bool = False) -> tuple[HyperparamSpec, ...
         spec for spec in HYPERPARAM_SCHEMA[tier]
         if spec.name != epoch_key and spec.tier <= max_tier
     )
+
+
+def _min_params(tier: str) -> int:
+    """Parameter count of the smallest configuration the tier's space allows.
+
+    Only `hidden_layer_sizes` moves the count (sklearn); the hybrid tier is a
+    fixed architecture, so its single value is both the min and the max.
+    """
+    width = {spec.name: spec for spec in HYPERPARAM_SCHEMA[tier]}.get(
+        "hidden_layer_sizes"
+    )
+    if width is None:
+        return n_params(tier, {})
+    return min(n_params(tier, {"hidden_layer_sizes": choice})
+               for choice in width.choices)
+
+
+def budget_applies(tier: str, n_train: int) -> bool:
+    """True when at least one configuration in this tier's space fits the ceiling.
+
+    When none does -- the case on the default 78-row envelope, where the ceiling
+    is 620 and the cheapest configuration anywhere is 914 -- the filter is
+    disabled rather than rejecting the entire search space, and the model panel's
+    advisory carries the message instead. Get this wrong and Auto-tune deadlocks
+    on the app's own defaults.
+    """
+    return _min_params(tier) <= PARAMS_PER_ROW * n_train
 
 
 def ladder(n_configs: int = TUNE_CONFIGS) -> tuple[tuple[int, int], ...]:
@@ -162,6 +191,7 @@ def quick_tune(
     on_trial=None,
     should_stop=None,
     extended: bool = False,
+    n_train: int | None = None,
 ) -> TuningResult:
     """Successive halving over `n_configs` TPE-sampled configurations.
 
@@ -183,6 +213,14 @@ def quick_tune(
     study = make_study(seed)
     specs = search_specs(tier, extended)
     rungs = ladder(n_configs)
+    # A preference, not a mandate: only prune over-parameterised configurations
+    # when the tier has at least one that fits, else the filter would starve the
+    # search (see budget_applies).
+    ceiling = (
+        PARAMS_PER_ROW * n_train
+        if n_train is not None and budget_applies(tier, n_train)
+        else None
+    )
     total = sum(size for size, _ in rungs)
     epoch_key = TIER_ROLES[tier]["epochs"]
 
@@ -202,6 +240,10 @@ def quick_tune(
                 # up front would leave TPE nothing to model.
                 ask = study.ask()
                 config = suggest_config(specs, ask)
+                if ceiling is not None and n_params(tier, config) > ceiling:
+                    # Tell TPE to avoid this region, and spend no rung on it.
+                    study.tell(ask, state=optuna.trial.TrialState.FAIL)
+                    continue
             else:
                 # Later rungs promote configurations that already have a trial.
                 # Telling those again would feed TPE duplicate parameters at a

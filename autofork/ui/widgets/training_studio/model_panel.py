@@ -18,8 +18,10 @@ from PySide6.QtWidgets import (
 
 from autofork.core.hyperparams import (
     HYPERPARAM_SCHEMA,
+    PARAMS_PER_ROW,
     HyperparamError,
     defaults_for,
+    n_params,
     specs_for,
     validate_hyperparams,
 )
@@ -40,6 +42,7 @@ class ModelPanel(QWidget):
         super().__init__(parent)
         self.editors: dict[str, QWidget] = {}
         self._rate: float | None = None
+        self._rows: int | None = None
         self._armed = False
 
         self.tier_combo = QComboBox()
@@ -62,6 +65,15 @@ class ModelPanel(QWidget):
         self.estimate_label.setObjectName("Eyebrow")
         self.estimate_label.setWordWrap(True)
 
+        # Non-blocking: a model far larger than the data can support still trains
+        # (R2 small-grid precedent). The label only appears when it has something
+        # to warn about.
+        self.advisory_label = QLabel("")
+        self.advisory_label.setObjectName("Eyebrow")
+        self.advisory_label.setWordWrap(True)
+        self.advisory_label.setStyleSheet(f"color:{COLORS['amber']};")
+        self.advisory_label.setVisible(False)
+
         model_label = QLabel("MODEL")
         model_label.setObjectName("Eyebrow")
         hp_label = QLabel("HYPERPARAMETERS")
@@ -76,6 +88,7 @@ class ModelPanel(QWidget):
         layout.addWidget(self.form_host)
         layout.addWidget(self.btn_tune)
         layout.addWidget(self.estimate_label)
+        layout.addWidget(self.advisory_label)
         layout.addWidget(self.error_label)
 
         self._build_form()
@@ -149,6 +162,50 @@ class ModelPanel(QWidget):
         self._disarm()
         self._refresh_estimate()
 
+    def set_rows(self, n_rows: int | None) -> None:
+        """Record the training row count and redraw the parameter advisory."""
+        self._rows = n_rows
+        self._refresh_advisory()
+
+    def _refresh_advisory(self) -> None:
+        """Warn when the model carries far more parameters than the data supports.
+
+        Advisory only: it never disables Train. Silent while the count is within
+        the ceiling, so it earns attention when it does appear.
+        """
+        if not self._rows:
+            self.advisory_label.setVisible(False)
+            return
+        try:
+            params = n_params(self.tier, self._current_values())
+        except HyperparamError:
+            # A half-typed field is the form's problem to report, not ours.
+            self.advisory_label.setVisible(False)
+            return
+        ceiling = PARAMS_PER_ROW * self._rows
+        if params <= ceiling:
+            self.advisory_label.setVisible(False)
+            return
+        ratio = params / ceiling
+        self.advisory_label.setText(
+            f"{params:,} params · {self._rows:,} training rows · "
+            f"{ratio:.1f}× the recommended ceiling"
+        )
+        self.advisory_label.setVisible(True)
+
+    def _current_values(self) -> dict:
+        """Best-effort read of the form, ignoring parse errors in unrelated fields.
+
+        Only `hidden_layer_sizes` moves the parameter count, and it is a choice
+        box that always parses, so a bad number elsewhere never blocks the count.
+        """
+        raw: dict = {}
+        for spec in specs_for(self.tier):
+            editor = self.editors[spec.name]
+            if spec.kind == "choice":
+                raw[spec.name] = editor.currentData()
+        return raw
+
     def _disarm(self) -> None:
         self._armed = False
         self.btn_tune.setText("Auto-tune")
@@ -188,6 +245,7 @@ class ModelPanel(QWidget):
     def _on_tier_changed(self) -> None:
         self._build_form()
         self.clear_error()
+        self._refresh_advisory()
         self.tier_changed.emit(self.tier)
 
     def _build_form(self) -> None:
@@ -204,6 +262,8 @@ class ModelPanel(QWidget):
                 for choice in spec.choices:
                     editor.addItem(str(choice), choice)
                 editor.setCurrentIndex(list(spec.choices).index(spec.default))
+                if spec.name == "hidden_layer_sizes":
+                    editor.currentIndexChanged.connect(self._refresh_advisory)
             else:
                 editor = QLineEdit(self._format(spec, defaults[spec.name]))
             editor.setToolTip(spec.help)

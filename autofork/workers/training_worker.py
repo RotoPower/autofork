@@ -92,6 +92,7 @@ class TrainingWorker(QObject):
                     index, total, record
                 ),
                 should_stop=self._cancel.is_set,
+                n_train=len(X_train),
             )
             self.tuned.emit(result)
         except Exception as exc:  # noqa: BLE001 - report, never crash the UI

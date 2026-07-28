@@ -160,3 +160,19 @@ def test_every_tier_declares_its_lr_and_epoch_roles():
         names = {spec.name for spec in specs}
         assert TIER_ROLES[tier]["lr"] in names
         assert TIER_ROLES[tier]["epochs"] in names
+
+
+def test_param_counts_are_exact():
+    from autofork.core.hyperparams import n_params
+    assert n_params("sklearn-placeholder", {"hidden_layer_sizes": (32, 16)}) == 914
+    assert n_params("sklearn-placeholder", {"hidden_layer_sizes": (64, 32)}) == 2850
+    assert n_params("hybrid-mlp-cnn", {"lr": 1e-3}) == 7178
+
+
+def test_hybrid_param_count_ignores_searched_hyperparams():
+    """_Net's architecture is fixed, so the ceiling can only advise for this
+    tier -- never discriminate between its configurations."""
+    from autofork.core.hyperparams import n_params
+    a = n_params("hybrid-mlp-cnn", {"lr": 1e-4, "batch_size": 8})
+    b = n_params("hybrid-mlp-cnn", {"lr": 1e-2, "batch_size": 64})
+    assert a == b
