@@ -69,7 +69,7 @@ class HybridMLPCNN:
         self,
         seed: int = 0,
         epochs: int = 200,
-        lr: float = 0.01,
+        lr: float = 0.001,
         batch_size: int = 64,
         weight_decay: float = 1e-5,
         **_,

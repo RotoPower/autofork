@@ -23,7 +23,7 @@ from autofork.core.training import (
     assess_convergence,
     baseline_scores,
 )
-from autofork.core.tuning import TUNE_CONFIGS, quick_tune
+from autofork.core.tuning import configs_for_rows, quick_tune
 
 # Rows below this cannot produce a meaningful train/test split.
 MIN_ROWS = 10
@@ -67,15 +67,24 @@ class TrainingWorker(QObject):
             return None
         return split_matrix(df, seed=seed)
 
-    @Slot(object, str, int, int)
-    def tune(self, df, tier: str, seed: int, n_configs: int = TUNE_CONFIGS) -> None:
-        """Run the search ladder, streaming one signal per trial."""
+    @Slot(object, str, int, int, bool)
+    def tune(
+        self, df, tier: str, seed: int, n_configs: int = 0,
+        extended: bool = False,
+    ) -> None:
+        """Run the search ladder, streaming one signal per trial.
+
+        `n_configs=0` means "scale to the matrix" — the default the app uses.
+        Tests pass an explicit small value to keep the ladder short.
+        """
         try:
             self._cancel.clear()
             split = self._training_split(df, seed)
             if split is None:
                 return
             X_train, _, y_train, _ = split
+            if not n_configs:
+                n_configs = configs_for_rows(len(df))
             result = quick_tune(
                 tier,
                 X_train,
@@ -86,6 +95,8 @@ class TrainingWorker(QObject):
                     index, total, record
                 ),
                 should_stop=self._cancel.is_set,
+                extended=extended,
+                n_train=len(X_train),
             )
             self.tuned.emit(result)
         except Exception as exc:  # noqa: BLE001 - report, never crash the UI

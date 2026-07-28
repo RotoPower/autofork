@@ -48,7 +48,7 @@ def test_hyperparameters_are_validated_and_defaulted(qtbot):
     _, outcomes, failures = collect(worker)
     worker.train(fake_matrix(), "hybrid-mlp-cnn", 42, {"epochs": 50})
     assert not failures
-    assert outcomes[0].hyperparams["batch_size"] == 64
+    assert outcomes[0].hyperparams["batch_size"] == 32
 
 
 def test_bad_hyperparameter_fails_with_its_field(qtbot):

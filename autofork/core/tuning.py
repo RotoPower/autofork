@@ -20,17 +20,35 @@ from optuna.samplers import TPESampler
 
 from autofork.core.hyperparams import (
     HYPERPARAM_SCHEMA,
+    PARAMS_PER_ROW,
     TIER_ROLES,
     HyperparamSpec,
+    n_params,
     validate_hyperparams,
 )
 from autofork.core.model import make_regressor
 
 # Configurations the first rung screens, unless the caller says otherwise.
 TUNE_CONFIGS = 12
+# Configurations to screen, by matrix size. A full-size search against a small
+# grid overfits the search itself, and the wider configurations would carry more
+# parameters than there are training rows.
+ROW_BUDGETS = ((100, 15), (500, 30), (2000, 50))
+MAX_CONFIGS = 80
+
+
+def configs_for_rows(n_rows: int) -> int:
+    """Screening budget for a matrix of `n_rows`."""
+    for limit, configs in ROW_BUDGETS:
+        if n_rows < limit:
+            return configs
+    return MAX_CONFIGS
 # Random trials TPE draws before it starts modelling. Optuna's default is 10,
 # which on a 12-configuration rung would leave only two of them guided.
 TPE_STARTUP_TRIALS = 4
+# Lower bound for the positive branch of a zero-reachable log parameter, when the
+# spec's own low is 0.0 (which a log draw cannot represent).
+LOG_FLOOR = 1e-6
 # Epoch budget per rung. Deliberately below the schema's epoch minimum: a rung
 # is a screening run, not a trained model, so these never pass through
 # validate_hyperparams — the ladder hands them straight to make_regressor.
@@ -41,13 +59,49 @@ LADDER_DIVISORS = (1, 3, 6)
 # Above this estimate the Studio turns amber and asks for a second click.
 WARN_SECONDS = 60.0
 
-# Every tier's schema minus its epoch parameter, which the ladder owns. Derived
-# rather than hand-listed, so a future tier is searchable the moment it declares
-# its schema and its roles.
-SEARCH_SPACES: dict[str, tuple[HyperparamSpec, ...]] = {
-    tier: tuple(spec for spec in specs if spec.name != TIER_ROLES[tier]["epochs"])
-    for tier, specs in HYPERPARAM_SCHEMA.items()
-}
+def search_specs(tier: str, extended: bool = False) -> tuple[HyperparamSpec, ...]:
+    """The parameters this search may vary, in declaration order.
+
+    Two exclusions. The epoch parameter belongs to the ladder, which sets it per
+    rung. And tier-2 parameters are held at their defaults unless the engineer
+    asks for an extended search: on a budget of ~15 configurations, of which the
+    first few are TPE's random startup, every extra dimension thins the guided
+    draws that remain. Tier-2 parameters stay settable by hand -- they are simply
+    not varied by the search.
+    """
+    epoch_key = TIER_ROLES[tier]["epochs"]
+    max_tier = 2 if extended else 1
+    return tuple(
+        spec for spec in HYPERPARAM_SCHEMA[tier]
+        if spec.name != epoch_key and spec.tier <= max_tier
+    )
+
+
+def _min_params(tier: str) -> int:
+    """Parameter count of the smallest configuration the tier's space allows.
+
+    Only `hidden_layer_sizes` moves the count (sklearn); the hybrid tier is a
+    fixed architecture, so its single value is both the min and the max.
+    """
+    width = {spec.name: spec for spec in HYPERPARAM_SCHEMA[tier]}.get(
+        "hidden_layer_sizes"
+    )
+    if width is None:
+        return n_params(tier, {})
+    return min(n_params(tier, {"hidden_layer_sizes": choice})
+               for choice in width.choices)
+
+
+def budget_applies(tier: str, n_train: int) -> bool:
+    """True when at least one configuration in this tier's space fits the ceiling.
+
+    When none does -- the case on the default 78-row envelope, where the ceiling
+    is 620 and the cheapest configuration anywhere is 914 -- the filter is
+    disabled rather than rejecting the entire search space, and the model panel's
+    advisory carries the message instead. Get this wrong and Auto-tune deadlocks
+    on the app's own defaults.
+    """
+    return _min_params(tier) <= PARAMS_PER_ROW * n_train
 
 
 def ladder(n_configs: int = TUNE_CONFIGS) -> tuple[tuple[int, int], ...]:
@@ -83,10 +137,10 @@ def make_study(seed: int) -> optuna.Study:
     )
 
 
-def suggest_config(tier: str, trial: optuna.Trial) -> dict:
-    """Ask the sampler for one configuration of `tier`'s searched parameters."""
+def suggest_config(specs: tuple[HyperparamSpec, ...], trial: optuna.Trial) -> dict:
+    """Ask the sampler for one configuration of the given searched parameters."""
     config: dict = {}
-    for spec in SEARCH_SPACES[tier]:
+    for spec in specs:
         if spec.kind == "choice":
             # Optuna categoricals must be JSON primitives and several of ours
             # are tuples like (64, 32), so suggest the index and map it back.
@@ -95,15 +149,27 @@ def suggest_config(tier: str, trial: optuna.Trial) -> dict:
             )
             config[spec.name] = spec.choices[index]
         elif spec.kind in ("log_float", "float"):
-            # log=True or a uniform draw would spend 90% of its samples in the
-            # top decade of a range that spans three.
-            config[spec.name] = trial.suggest_float(
-                spec.name, spec.low, spec.high, log=spec.kind == "log_float"
-            )
+            if spec.kind == "log_float" and spec.low == 0.0:
+                # A log range cannot contain 0, but "no regularisation at all" is
+                # a distinct hypothesis the search must be able to reach. Model it
+                # as a separate on/off branch (the reference document's flag): off
+                # is exact zero; on is a log draw over the positive range.
+                if trial.suggest_categorical(f"{spec.name}_on", (False, True)):
+                    config[spec.name] = trial.suggest_float(
+                        spec.name, LOG_FLOOR, spec.high, log=True
+                    )
+                else:
+                    config[spec.name] = 0.0
+            else:
+                # log=True or a uniform draw would spend 90% of its samples in the
+                # top decade of a range that spans three.
+                config[spec.name] = trial.suggest_float(
+                    spec.name, spec.low, spec.high, log=spec.kind == "log_float"
+                )
         else:
             # "int" is unreachable today: the only int parameters are the epoch
             # counts, which the ladder owns. Fail loudly rather than guess.
-            raise ValueError(f"{tier}.{spec.name}: cannot sample kind {spec.kind!r}")
+            raise ValueError(f"{spec.name}: cannot sample kind {spec.kind!r}")
     return config
 
 
@@ -139,6 +205,8 @@ def quick_tune(
     n_configs: int = TUNE_CONFIGS,
     on_trial=None,
     should_stop=None,
+    extended: bool = False,
+    n_train: int | None = None,
 ) -> TuningResult:
     """Successive halving over `n_configs` TPE-sampled configurations.
 
@@ -158,7 +226,16 @@ def quick_tune(
         raise ValueError("n_configs must be at least 1")
 
     study = make_study(seed)
+    specs = search_specs(tier, extended)
     rungs = ladder(n_configs)
+    # A preference, not a mandate: only prune over-parameterised configurations
+    # when the tier has at least one that fits, else the filter would starve the
+    # search (see budget_applies).
+    ceiling = (
+        PARAMS_PER_ROW * n_train
+        if n_train is not None and budget_applies(tier, n_train)
+        else None
+    )
     total = sum(size for size, _ in rungs)
     epoch_key = TIER_ROLES[tier]["epochs"]
 
@@ -177,7 +254,11 @@ def quick_tune(
                 # in light of the previous ones' scores. Asking for all twelve
                 # up front would leave TPE nothing to model.
                 ask = study.ask()
-                config = suggest_config(tier, ask)
+                config = suggest_config(specs, ask)
+                if ceiling is not None and n_params(tier, config) > ceiling:
+                    # Tell TPE to avoid this region, and spend no rung on it.
+                    study.tell(ask, state=optuna.trial.TrialState.FAIL)
+                    continue
             else:
                 # Later rungs promote configurations that already have a trial.
                 # Telling those again would feed TPE duplicate parameters at a

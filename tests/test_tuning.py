@@ -11,7 +11,6 @@ from autofork.core.tuning import (
     TPE_STARTUP_TRIALS,
     TUNE_CONFIGS,
     WARN_SECONDS,
-    SEARCH_SPACES,
     TrialRecord,
     TuningResult,
     estimate_seconds,
@@ -20,44 +19,52 @@ from autofork.core.tuning import (
     ladder_epoch_units,
     make_study,
     quick_tune,
+    search_specs,
     suggest_config,
     top_trials,
 )
 
 
 def one_config(tier, seed=0):
-    """Draw a single configuration through a throwaway study."""
+    """Draw a single configuration through a throwaway study.
+
+    Extended so the full searched space (both tiers of parameters) is drawn,
+    matching the coverage these tests pin.
+    """
     study = make_study(seed)
     trial = study.ask()
-    config = suggest_config(tier, trial)
+    config = suggest_config(search_specs(tier, extended=True), trial)
     study.tell(trial, 1.0)
     return config
 
 
 def draw_many(tier, seed, count):
     """Draw `count` configurations, telling each a distinct score so TPE learns."""
+    specs = search_specs(tier, extended=True)
     study = make_study(seed)
     drawn = []
     for step in range(count):
         trial = study.ask()
-        drawn.append(suggest_config(tier, trial))
+        drawn.append(suggest_config(specs, trial))
         study.tell(trial, float(step))
     return drawn
 
 
 def test_search_spaces_cover_every_tier():
-    assert set(SEARCH_SPACES) == set(HYPERPARAM_SCHEMA)
+    assert all(search_specs(tier) for tier in HYPERPARAM_SCHEMA)
 
 
 def test_the_epoch_parameter_is_never_searched():
     """The ladder sets epochs per rung; searching that parameter would fight it."""
-    for tier, specs in SEARCH_SPACES.items():
+    for tier in HYPERPARAM_SCHEMA:
+        specs = search_specs(tier, extended=True)
         assert TIER_ROLES[tier]["epochs"] not in {spec.name for spec in specs}
 
 
 def test_search_space_is_the_rest_of_the_schema():
+    """Extended search covers every schema parameter except the ladder's epoch."""
     for tier, specs in HYPERPARAM_SCHEMA.items():
-        searched = {spec.name for spec in SEARCH_SPACES[tier]}
+        searched = {spec.name for spec in search_specs(tier, extended=True)}
         assert searched == {spec.name for spec in specs} - {TIER_ROLES[tier]["epochs"]}
 
 
@@ -84,26 +91,36 @@ def test_a_different_seed_searches_differently():
 
 
 def test_sampling_covers_exactly_the_searched_parameters():
+    # The config dict carries the hyperparameters themselves; the zero/positive
+    # branch flag for weight_decay is an Optuna param, not a config key.
     assert set(one_config("hybrid-mlp-cnn")) == {"lr", "batch_size", "weight_decay"}
 
 
 def test_sampled_values_stay_inside_the_schema_range():
     for config in draw_many("hybrid-mlp-cnn", 0, 30):
-        assert 1e-4 <= config["lr"] <= 1e-1
-        assert 1e-6 <= config["weight_decay"] <= 1e-2
-        assert config["batch_size"] in (16, 32, 64, 128)
+        assert 1e-4 <= config["lr"] <= 1e-2
+        assert config["weight_decay"] == 0.0 or 1e-6 <= config["weight_decay"] <= 1e-2
+        assert config["batch_size"] in (8, 16, 32, 64)
 
 
 def test_continuous_parameters_are_searched_on_a_log_scale():
     """The skill's practice, asserted on the distribution Optuna recorded, not
-    on a sample count that a concentrating sampler could make flaky."""
+    on a sample count that a concentrating sampler could make flaky.
+
+    weight_decay is zero-reachable, so its log range only registers on trials
+    that took the positive branch; scan a handful until one does."""
+    specs = search_specs("hybrid-mlp-cnn", extended=True)
     study = make_study(0)
-    trial = study.ask()
-    suggest_config("hybrid-mlp-cnn", trial)
-    study.tell(trial, 1.0)
-    distributions = study.trials[0].distributions
-    assert distributions["lr"].log is True
-    assert distributions["weight_decay"].log is True
+    saw_wd_log = False
+    for _ in range(20):
+        trial = study.ask()
+        suggest_config(specs, trial)
+        study.tell(trial, 1.0)
+        assert trial.distributions["lr"].log is True
+        if "weight_decay" in trial.distributions:
+            assert trial.distributions["weight_decay"].log is True
+            saw_wd_log = True
+    assert saw_wd_log
 
 
 def test_the_sampler_warms_up_on_only_four_random_trials():
@@ -113,7 +130,7 @@ def test_the_sampler_warms_up_on_only_four_random_trials():
 
 
 def test_a_sampled_config_always_passes_validation():
-    for tier in SEARCH_SPACES:
+    for tier in HYPERPARAM_SCHEMA:
         for config in draw_many(tier, 3, 6):
             values = validate_hyperparams(tier, config)
             assert validate_hyperparams(tier, values) == values
@@ -256,3 +273,43 @@ def test_a_trial_formats_as_one_readable_line():
     assert "loss" in line
     # Log-scaled values need their exponent, not eight leading zeros.
     assert "e-" in line or "0." in line
+
+
+def test_default_search_covers_tier_one_only():
+    """With 15 configs of which 4 are TPE's random startup, 11 guided draws
+    across 3 dimensions model almost nothing. Two is a search."""
+    from autofork.core.tuning import search_specs
+    names = {s.name for s in search_specs("hybrid-mlp-cnn")}
+    assert names == {"lr", "batch_size"}
+
+
+def test_extended_search_adds_tier_two():
+    from autofork.core.tuning import search_specs
+    names = {s.name for s in search_specs("hybrid-mlp-cnn", extended=True)}
+    assert names == {"lr", "batch_size", "weight_decay"}
+
+
+def test_epochs_are_never_searched():
+    """The ladder owns the epoch budget at every tier level."""
+    from autofork.core.tuning import search_specs
+    for tier in ("hybrid-mlp-cnn", "sklearn-placeholder"):
+        for extended in (False, True):
+            names = {s.name for s in search_specs(tier, extended=extended)}
+            assert "epochs" not in names and "max_iter" not in names
+
+
+def test_budget_scales_with_matrix_rows():
+    """A full-size search against a 78-row grid overfits the search itself."""
+    from autofork.core.tuning import configs_for_rows
+    assert configs_for_rows(78) == 15
+    assert configs_for_rows(250) == 30
+    assert configs_for_rows(1000) == 50
+    assert configs_for_rows(5000) == 80
+
+
+def test_budget_filter_is_skipped_when_nothing_fits():
+    """On the default 78-row envelope the ceiling is 620 and the cheapest config
+    anywhere is 914. A hard filter would leave the tuner nothing to run."""
+    from autofork.core.tuning import budget_applies
+    assert budget_applies("sklearn-placeholder", n_train=62) is False
+    assert budget_applies("sklearn-placeholder", n_train=149) is True

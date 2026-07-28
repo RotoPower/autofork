@@ -275,6 +275,12 @@ def test_set_values_prefills_the_form(qtbot):
     assert panel.values()["batch_size"] == 32
 
 
+def test_extended_checkbox_defaults_off(qtbot):
+    panel = ModelPanel()
+    qtbot.addWidget(panel)
+    assert panel.extended is False
+
+
 def test_an_out_of_range_entry_raises_with_its_field(qtbot):
     panel = ModelPanel()
     qtbot.addWidget(panel)
