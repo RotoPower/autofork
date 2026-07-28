@@ -64,7 +64,7 @@ HYPERPARAM_SCHEMA: dict[str, tuple[HyperparamSpec, ...]] = {
     ),
     HYBRID_TIER: (
         HyperparamSpec(
-            "lr", "Learning rate", "log_float", 1e-2, low=1e-4, high=1e-1,
+            "lr", "Learning rate", "log_float", 1e-3, low=1e-4, high=1e-2,
             help="Adam's step size.",
         ),
         HyperparamSpec(
@@ -72,13 +72,13 @@ HYPERPARAM_SCHEMA: dict[str, tuple[HyperparamSpec, ...]] = {
             help="Upper bound; early stopping usually fires first.",
         ),
         HyperparamSpec(
-            "batch_size", "Batch size", "choice", 64,
-            choices=(16, 32, 64, 128),
+            "batch_size", "Batch size", "choice", 32,
+            choices=(8, 16, 32, 64),
             help="Larger batches train faster at the same accuracy.",
         ),
         HyperparamSpec(
             "weight_decay", "Weight decay", "log_float", 1e-5,
-            low=1e-6, high=1e-2,
+            low=0.0, high=1e-2,
             help="L2 regularisation applied by Adam.", tier=2,
         ),
     ),

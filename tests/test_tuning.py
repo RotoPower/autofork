@@ -91,26 +91,36 @@ def test_a_different_seed_searches_differently():
 
 
 def test_sampling_covers_exactly_the_searched_parameters():
+    # The config dict carries the hyperparameters themselves; the zero/positive
+    # branch flag for weight_decay is an Optuna param, not a config key.
     assert set(one_config("hybrid-mlp-cnn")) == {"lr", "batch_size", "weight_decay"}
 
 
 def test_sampled_values_stay_inside_the_schema_range():
     for config in draw_many("hybrid-mlp-cnn", 0, 30):
-        assert 1e-4 <= config["lr"] <= 1e-1
-        assert 1e-6 <= config["weight_decay"] <= 1e-2
-        assert config["batch_size"] in (16, 32, 64, 128)
+        assert 1e-4 <= config["lr"] <= 1e-2
+        assert config["weight_decay"] == 0.0 or 1e-6 <= config["weight_decay"] <= 1e-2
+        assert config["batch_size"] in (8, 16, 32, 64)
 
 
 def test_continuous_parameters_are_searched_on_a_log_scale():
     """The skill's practice, asserted on the distribution Optuna recorded, not
-    on a sample count that a concentrating sampler could make flaky."""
+    on a sample count that a concentrating sampler could make flaky.
+
+    weight_decay is zero-reachable, so its log range only registers on trials
+    that took the positive branch; scan a handful until one does."""
+    specs = search_specs("hybrid-mlp-cnn", extended=True)
     study = make_study(0)
-    trial = study.ask()
-    suggest_config(search_specs("hybrid-mlp-cnn", extended=True), trial)
-    study.tell(trial, 1.0)
-    distributions = study.trials[0].distributions
-    assert distributions["lr"].log is True
-    assert distributions["weight_decay"].log is True
+    saw_wd_log = False
+    for _ in range(20):
+        trial = study.ask()
+        suggest_config(specs, trial)
+        study.tell(trial, 1.0)
+        assert trial.distributions["lr"].log is True
+        if "weight_decay" in trial.distributions:
+            assert trial.distributions["weight_decay"].log is True
+            saw_wd_log = True
+    assert saw_wd_log
 
 
 def test_the_sampler_warms_up_on_only_four_random_trials():

@@ -6,6 +6,7 @@ from autofork.core.hyperparams import (
     HyperparamError,
     Suggestion,
     defaults_for,
+    specs_for,
     suggest_next,
     validate_hyperparams,
 )
@@ -25,9 +26,9 @@ def test_schema_covers_exactly_the_registered_tiers():
 
 def test_hybrid_defaults_match_the_spec():
     values = defaults_for("hybrid-mlp-cnn")
-    assert values["lr"] == 0.01
+    assert values["lr"] == 0.001
     assert values["epochs"] == 200
-    assert values["batch_size"] == 64
+    assert values["batch_size"] == 32
     assert values["weight_decay"] == 1e-5
 
 
@@ -44,8 +45,8 @@ def test_defaults_for_unknown_tier_raises():
 
 
 def test_validate_fills_missing_values_with_defaults():
-    values = validate_hyperparams("hybrid-mlp-cnn", {"lr": 0.05})
-    assert values["lr"] == 0.05
+    values = validate_hyperparams("hybrid-mlp-cnn", {"lr": 0.005})
+    assert values["lr"] == 0.005
     assert values["epochs"] == 200
 
 
@@ -108,15 +109,15 @@ def test_more_epochs_is_clamped_to_the_schema_maximum():
 
 
 def test_plateau_suggests_a_lower_learning_rate():
-    current = {"lr": 0.03, "epochs": 200, "batch_size": 64, "weight_decay": 1e-5}
+    current = {"lr": 0.009, "epochs": 200, "batch_size": 32, "weight_decay": 1e-5}
     suggestion = suggest_next(verdict("plateau"), "hybrid-mlp-cnn", current)
-    assert suggestion.values["lr"] == pytest.approx(0.01)
+    assert suggestion.values["lr"] == pytest.approx(0.003)
 
 
 def test_diverging_suggests_a_much_lower_learning_rate():
-    current = {"lr": 0.05, "epochs": 200, "batch_size": 64, "weight_decay": 1e-5}
+    current = {"lr": 0.01, "epochs": 200, "batch_size": 32, "weight_decay": 1e-5}
     suggestion = suggest_next(verdict("diverging"), "hybrid-mlp-cnn", current)
-    assert suggestion.values["lr"] == pytest.approx(0.005)
+    assert suggestion.values["lr"] == pytest.approx(0.001)
 
 
 def test_learning_rate_is_clamped_to_the_schema_minimum():
@@ -176,3 +177,22 @@ def test_hybrid_param_count_ignores_searched_hyperparams():
     a = n_params("hybrid-mlp-cnn", {"lr": 1e-4, "batch_size": 8})
     b = n_params("hybrid-mlp-cnn", {"lr": 1e-2, "batch_size": 64})
     assert a == b
+
+
+def test_lr_ceiling_stops_at_adam_instability():
+    """1e-2 is where Adam destabilises on standardised inputs. The old ceiling of
+    1e-1 let the ladder spend rungs on configurations known to diverge."""
+    spec = {s.name: s for s in specs_for("hybrid-mlp-cnn")}["lr"]
+    assert spec.high == 1e-2
+    assert spec.default < spec.high   # a default on the boundary is a bad default
+
+
+def test_batch_size_floor_suits_a_small_grid():
+    """At 62 training rows, 128 is a single full-batch step."""
+    spec = {s.name: s for s in specs_for("hybrid-mlp-cnn")}["batch_size"]
+    assert spec.choices == (8, 16, 32, 64)
+
+
+def test_weight_decay_can_reach_exact_zero():
+    """Without this the search can never conclude that no L2 is needed."""
+    assert validate_hyperparams("hybrid-mlp-cnn", {"weight_decay": 0.0})["weight_decay"] == 0.0

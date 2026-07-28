@@ -46,6 +46,9 @@ def configs_for_rows(n_rows: int) -> int:
 # Random trials TPE draws before it starts modelling. Optuna's default is 10,
 # which on a 12-configuration rung would leave only two of them guided.
 TPE_STARTUP_TRIALS = 4
+# Lower bound for the positive branch of a zero-reachable log parameter, when the
+# spec's own low is 0.0 (which a log draw cannot represent).
+LOG_FLOOR = 1e-6
 # Epoch budget per rung. Deliberately below the schema's epoch minimum: a rung
 # is a screening run, not a trained model, so these never pass through
 # validate_hyperparams — the ladder hands them straight to make_regressor.
@@ -146,11 +149,23 @@ def suggest_config(specs: tuple[HyperparamSpec, ...], trial: optuna.Trial) -> di
             )
             config[spec.name] = spec.choices[index]
         elif spec.kind in ("log_float", "float"):
-            # log=True or a uniform draw would spend 90% of its samples in the
-            # top decade of a range that spans three.
-            config[spec.name] = trial.suggest_float(
-                spec.name, spec.low, spec.high, log=spec.kind == "log_float"
-            )
+            if spec.kind == "log_float" and spec.low == 0.0:
+                # A log range cannot contain 0, but "no regularisation at all" is
+                # a distinct hypothesis the search must be able to reach. Model it
+                # as a separate on/off branch (the reference document's flag): off
+                # is exact zero; on is a log draw over the positive range.
+                if trial.suggest_categorical(f"{spec.name}_on", (False, True)):
+                    config[spec.name] = trial.suggest_float(
+                        spec.name, LOG_FLOOR, spec.high, log=True
+                    )
+                else:
+                    config[spec.name] = 0.0
+            else:
+                # log=True or a uniform draw would spend 90% of its samples in the
+                # top decade of a range that spans three.
+                config[spec.name] = trial.suggest_float(
+                    spec.name, spec.low, spec.high, log=spec.kind == "log_float"
+                )
         else:
             # "int" is unreachable today: the only int parameters are the epoch
             # counts, which the ladder owns. Fail loudly rather than guess.
