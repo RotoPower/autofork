@@ -9,7 +9,7 @@ from autofork.core.hyperparams import defaults_for
 from autofork.core.matrix import MATRIX_COLUMNS
 from autofork.core.training import AttemptRecord, ConvergenceVerdict
 from autofork.ui.widgets.training_studio.attempt_table import COLUMNS
-from autofork.ui.widgets.training_studio.dialog import TrainingStudioDialog
+from autofork.ui.widgets.training_studio.dialog import STAGES, TrainingStudioDialog
 
 
 def fake_matrix(n=80):
@@ -142,10 +142,20 @@ def test_use_this_model_emits_the_outcome_and_marks_the_attempt(studio):
 
 
 def test_stage_badges_advance_with_progress(studio):
-    assert studio.stage_badges[3].text() == "4"
+    last = len(STAGES) - 1
+    assert studio.stage_badges[last].text() == str(len(STAGES))
     train_once(studio)
-    assert studio.stage_badges[2].text() == "✓"
-    assert studio.stage_badges[3].text() == "✓"
+    assert studio.stage_badges[last - 1].text() == "✓"
+    assert studio.stage_badges[last].text() == "✓"
+
+
+def test_configuration_stage_waits_for_a_matrix(qtbot):
+    """Nothing is configured-and-ready until there is data to train on."""
+    dialog = TrainingStudioDialog()
+    qtbot.addWidget(dialog)
+    assert dialog.stage_badges[0].text() == "1"
+    dialog.set_matrix(fake_matrix(), seed=42)
+    assert dialog.stage_badges[0].text() == "✓"
 
 
 def test_an_invalid_hyperparameter_never_starts_training(studio):

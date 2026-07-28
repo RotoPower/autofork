@@ -28,7 +28,10 @@ from autofork.ui.widgets.training_studio.model_panel import ModelPanel
 from autofork.ui.widgets.training_studio.verdict_banner import VerdictBanner
 from autofork.workers.training_worker import TrainingWorker
 
-STAGES = ("Select model", "Set hyperparameters", "Train", "Evaluate")
+# Noun phrases, not imperatives: the strip reports what has happened, so a ticked
+# "Training" reads as training being done. Choosing the tier and setting its
+# hyperparameters are one panel and one decision, so they are one stage.
+STAGES = ("Model & hyperparameters", "Training", "Evaluation")
 
 
 def _badge(text: str) -> QLabel:
@@ -377,7 +380,10 @@ class TrainingStudioDialog(QDialog):
     def _refresh_stages(self) -> None:
         trained = self._attempt_count > 0
         states = (
-            "done",
+            # The panel always holds valid defaults, so what this stage really
+            # reports is "configured against data" -- which needs a matrix. The
+            # old first stage ticked itself the moment the window opened, which
+            # told the engineer nothing.
             "done" if self._matrix is not None else "idle",
             "active" if self._training else ("done" if trained else "idle"),
             "done" if trained else "idle",

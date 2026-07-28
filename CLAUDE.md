@@ -28,10 +28,15 @@ convergence verdict (`core/training.py`); hyperparameters are declared per tier 
 Phases A–B of `docs/superpowers/specs/2026-07-26-training-studio-design.md`.
 
 Training Studio (2026-07-26): step 2 opens a non-modal cockpit window
-(`TrainingStudioDialog`) running the four-stage workflow — select model → set
-hyperparameters → train → evaluate — with a live loss curve, a Stop button, a
+(`TrainingStudioDialog`) running the workflow — model & hyperparameters →
+training → evaluation — with a live loss curve, a Stop button, a
 convergence verdict with baseline gate, and per-run attempt history in
-`run_meta.json`.
+`run_meta.json`. The strip is **status, not navigation**, so `STAGES` reads as
+noun phrases; choosing the tier and setting its hyperparameters are one panel and
+one decision, so they are one stage (three, not the original four). Stage 1 ticks
+on a matrix arriving, not on the window opening — the panel always holds valid
+defaults, so a tick at construction told the engineer nothing. Index
+`stage_badges` off `len(STAGES)`, never a literal.
 
 Auto-tune (2026-07-26, spec phase D): `core/tuning.py` runs a budgeted search —
 Optuna's TPE sampler choosing configurations, our successive-halving ladder
