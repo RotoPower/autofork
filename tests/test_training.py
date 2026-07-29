@@ -222,3 +222,73 @@ def test_attempt_record_normalises_tuple_hyperparameters():
 def test_source_can_be_marked_as_tuned():
     record = AttemptRecord.from_outcome(2, make_outcome(), source="tuned")
     assert record.source == "tuned"
+
+
+def sweep_history(losses):
+    return [
+        EpochUpdate(epoch=k, train_loss=v, val_loss=v, lr=0.0)
+        for k, v in enumerate(losses, start=1)
+    ]
+
+
+def test_a_sweep_verdict_names_the_chosen_component_count():
+    from autofork.core.training import assess_component_sweep
+
+    verdict = assess_component_sweep(
+        sweep_history([10.0, 3.0, 3.2, 3.4]), chosen_k=2, n_max=10
+    )
+    assert verdict.state == "converged"
+    assert verdict.stopped_epoch == 2
+    assert verdict.beats_baseline is True
+    assert verdict.reason == "Best fit at 2 of 10 components."
+
+
+def test_a_sweep_that_wins_at_the_ceiling_says_compression_is_not_helping():
+    from autofork.core.training import assess_component_sweep
+
+    verdict = assess_component_sweep(
+        sweep_history([10.0, 8.0, 6.0, 4.0]), chosen_k=10, n_max=10
+    )
+    assert verdict.state == "converged"
+    assert verdict.reason == (
+        "Best at all 10 components — PCA compression is not helping here."
+    )
+
+
+def test_a_clamped_sweep_reports_the_cap():
+    from autofork.core.training import assess_component_sweep
+
+    verdict = assess_component_sweep(
+        sweep_history([4.0]), chosen_k=6, n_max=6, clamped_from=10
+    )
+    assert verdict.state == "converged"
+    assert verdict.reason == (
+        "Pinned to 10 components, capped at 6 by the training rows."
+    )
+
+
+def test_a_sweep_below_the_baseline_carries_the_gate():
+    from autofork.core.training import assess_component_sweep
+
+    verdict = assess_component_sweep(
+        sweep_history([4.0, 3.0]), chosen_k=2, n_max=10, beats_baseline=False
+    )
+    assert verdict.beats_baseline is False
+
+
+def test_an_empty_sweep_history_raises():
+    from autofork.core.training import assess_component_sweep
+
+    with pytest.raises(ValueError):
+        assess_component_sweep([], chosen_k=1, n_max=10)
+
+
+def test_a_rising_sweep_tail_is_not_called_divergence():
+    """assess_convergence would read this as a step size too large. A sweep
+    rising past its optimum is the expected shape, not a failure."""
+    from autofork.core.training import assess_component_sweep
+
+    verdict = assess_component_sweep(
+        sweep_history([10.0, 2.0, 3.0, 9.0]), chosen_k=2, n_max=10
+    )
+    assert verdict.state == "converged"
