@@ -5,6 +5,7 @@ import pytest
 from autofork.core.hyperparams import (
     HYPERPARAM_SCHEMA,
     TIER_ROLES,
+    is_iterative,
     validate_hyperparams,
 )
 from autofork.core.tuning import (
@@ -23,6 +24,15 @@ from autofork.core.tuning import (
     suggest_config,
     top_trials,
 )
+
+
+def searchable_tiers():
+    """The tiers a search can touch at all.
+
+    A closed-form tier declares no epoch budget, so `search_specs` refuses it by
+    design — these coverage assertions are about the tiers that have a space.
+    """
+    return [tier for tier in HYPERPARAM_SCHEMA if is_iterative(tier)]
 
 
 def one_config(tier, seed=0):
@@ -50,20 +60,22 @@ def draw_many(tier, seed, count):
     return drawn
 
 
-def test_search_spaces_cover_every_tier():
-    assert all(search_specs(tier) for tier in HYPERPARAM_SCHEMA)
+def test_search_spaces_cover_every_searchable_tier():
+    assert searchable_tiers()
+    assert all(search_specs(tier) for tier in searchable_tiers())
 
 
 def test_the_epoch_parameter_is_never_searched():
     """The ladder sets epochs per rung; searching that parameter would fight it."""
-    for tier in HYPERPARAM_SCHEMA:
+    for tier in searchable_tiers():
         specs = search_specs(tier, extended=True)
         assert TIER_ROLES[tier]["epochs"] not in {spec.name for spec in specs}
 
 
 def test_search_space_is_the_rest_of_the_schema():
     """Extended search covers every schema parameter except the ladder's epoch."""
-    for tier, specs in HYPERPARAM_SCHEMA.items():
+    for tier in searchable_tiers():
+        specs = HYPERPARAM_SCHEMA[tier]
         searched = {spec.name for spec in search_specs(tier, extended=True)}
         assert searched == {spec.name for spec in specs} - {TIER_ROLES[tier]["epochs"]}
 
@@ -130,10 +142,22 @@ def test_the_sampler_warms_up_on_only_four_random_trials():
 
 
 def test_a_sampled_config_always_passes_validation():
-    for tier in HYPERPARAM_SCHEMA:
+    for tier in searchable_tiers():
         for config in draw_many(tier, 3, 6):
             values = validate_hyperparams(tier, config)
             assert validate_hyperparams(tier, values) == values
+
+
+def test_a_closed_form_tier_cannot_be_searched():
+    """With the sweep inside every train there is nothing for a ladder to find,
+    and TIER_ROLES has no epoch key to spend a budget on."""
+    from autofork.core.tuning import quick_tune, search_specs
+
+    with pytest.raises(ValueError):
+        search_specs("pcr")
+    X, y = small_xy()
+    with pytest.raises(ValueError):
+        quick_tune("pcr", X, y, seed=42, n_configs=2)
 
 
 def test_tuple_choices_survive_the_round_trip_through_optuna():
