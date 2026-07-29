@@ -164,3 +164,56 @@ def test_verdict_is_attached_to_the_outcome(qtbot):
     assert outcomes[0].verdict.state in {
         "converged", "plateau", "still_improving", "diverging"
     }
+
+
+def test_pcr_training_produces_a_component_sweep_verdict(qtbot):
+    worker = TrainingWorker()
+    epochs, outcomes, failures = collect(worker)
+    worker.train(fake_matrix(), "pcr", 42, {"n_components": "auto"})
+
+    assert failures == []
+    assert len(outcomes) == 1
+    outcome = outcomes[0]
+    assert outcome.tier == "pcr"
+    assert outcome.verdict.state == "converged"
+    assert outcome.verdict.beats_baseline is True
+    assert outcome.epochs_run == outcome.verdict.stopped_epoch
+    assert set(outcome.metrics) >= {"r2_test", "r2_angle", "r2_load", "model_tier"}
+
+
+def test_pcr_reports_its_sweep_as_component_numbers(qtbot):
+    worker = TrainingWorker()
+    epochs, outcomes, failures = collect(worker)
+    worker.train(fake_matrix(), "pcr", 42, {"n_components": "auto"})
+    assert [update.epoch for update in epochs] == list(range(1, 11))
+
+
+def test_ten_independent_channels_win_at_the_ceiling(qtbot):
+    """fake_matrix's gauges are independent uniforms, so no low-rank subspace
+    exists to compress into and the sweep runs to the top."""
+    worker = TrainingWorker()
+    epochs, outcomes, failures = collect(worker)
+    worker.train(fake_matrix(), "pcr", 42, {"n_components": "auto"})
+    assert outcomes[0].verdict.reason == (
+        "Best at all 10 components — PCA compression is not helping here."
+    )
+
+
+def test_the_probe_skips_a_closed_form_tier(qtbot):
+    """There is no per-epoch rate to measure, and the estimate is hidden."""
+    worker = TrainingWorker()
+    rates, failures = [], []
+    worker.rate.connect(rates.append)
+    worker.failed.connect(lambda message, field: failures.append(message))
+    worker.probe_rate(fake_matrix(), "pcr", 42)
+    assert rates == []
+    assert failures == []
+
+
+def test_a_cancelled_pcr_run_reports_the_component_it_stopped_at(qtbot):
+    worker = TrainingWorker()
+    epochs, outcomes, failures = collect(worker)
+    worker.epoch.connect(lambda update: worker.cancel())
+    worker.train(fake_matrix(), "pcr", 42, {"n_components": "auto"})
+    assert outcomes[0].cancelled is True
+    assert outcomes[0].verdict.reason.startswith("Stopped by you at component ")
