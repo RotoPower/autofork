@@ -18,7 +18,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from autofork.core.hyperparams import HyperparamError, suggest_next
+from autofork.core.hyperparams import (
+    HyperparamError,
+    is_iterative,
+    progress_unit,
+    suggest_next,
+)
 from autofork.core.training import AttemptRecord
 from autofork.core.tuning import TUNE_CONFIGS, format_trial, top_trials
 from autofork.ui.theme import BADGE_STATES, amber_style
@@ -119,6 +124,8 @@ class TrainingStudioDialog(QDialog):
         self.banner.tune_requested.connect(lambda: self._start_tuning())
         self.model_panel.tune_requested.connect(lambda: self._start_tuning())
         self.chart = LiveLossChart()
+        self.chart.set_progress_unit(progress_unit(self.model_panel.tier))
+        self.model_panel.tier_changed.connect(self._on_tier_changed)
         self.attempts = AttemptTable()
 
         right = QVBoxLayout()
@@ -220,9 +227,19 @@ class TrainingStudioDialog(QDialog):
         self._maybe_probe()
         self._refresh_stages()
 
+    def _on_tier_changed(self, tier: str) -> None:
+        self.chart.set_progress_unit(progress_unit(tier))
+        # A component and an epoch are not the same unit, so a rate measured
+        # under the previous tier says nothing about this one.
+        self._probed = False
+        self.model_panel.set_rate(None)
+        self._maybe_probe()
+
     def _maybe_probe(self) -> None:
         """Measure seconds-per-epoch once per matrix, on the worker thread."""
         if self._matrix is None or self._probed or not self.thread.isRunning():
+            return
+        if not is_iterative(self.model_panel.tier):
             return
         self._probed = True
         self.request_probe.emit(self._matrix, self.model_panel.tier, self._seed)
@@ -325,14 +342,16 @@ class TrainingStudioDialog(QDialog):
         self._next_source = "manual"
         self.attempts.add(record)
 
-        if outcome.epochs_run:
+        if outcome.epochs_run and is_iterative(outcome.tier):
             # The engineer's own run beats the probe as a rate measurement.
             self.model_panel.set_rate(outcome.duration_s / outcome.epochs_run)
 
         suggestion = suggest_next(
             outcome.verdict, outcome.tier, outcome.hyperparams
         )
-        self.banner.set_verdict(outcome.verdict, suggestion)
+        self.banner.set_verdict(
+            outcome.verdict, suggestion, progress_unit(outcome.tier)
+        )
 
         self._set_training(False)
         self.btn_use.setEnabled(True)

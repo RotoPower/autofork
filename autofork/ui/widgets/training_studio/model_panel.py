@@ -22,6 +22,7 @@ from autofork.core.hyperparams import (
     PARAMS_PER_ROW,
     HyperparamError,
     defaults_for,
+    is_iterative,
     n_params,
     specs_for,
     validate_hyperparams,
@@ -30,9 +31,14 @@ from autofork.core.tuning import TUNE_CONFIGS, WARN_SECONDS, estimate_seconds
 from autofork.ui.theme import COLORS
 
 TIER_LABELS = {
+    "pcr": "PCR (Principal Component Regression)",
     "sklearn-placeholder": "Placeholder (sklearn)",
     "hybrid-mlp-cnn": "Hybrid MLP+CNN (PyTorch)",
 }
+
+# Shown where the cost estimate would be. A closed-form tier sweeps its own
+# settings on every train, so a search has nothing left to allocate.
+CLOSED_FORM_NOTE = "PCR sweeps all components on every train — no search needed."
 
 
 class ModelPanel(QWidget):
@@ -99,6 +105,7 @@ class ModelPanel(QWidget):
         layout.addWidget(self.error_label)
 
         self._build_form()
+        self._refresh_search_controls()
         self._refresh_estimate()
 
     @property
@@ -208,8 +215,8 @@ class ModelPanel(QWidget):
     def _current_values(self) -> dict:
         """Best-effort read of the form, ignoring parse errors in unrelated fields.
 
-        Only `hidden_layer_sizes` moves the parameter count, and it is a choice
-        box that always parses, so a bad number elsewhere never blocks the count.
+        Every parameter that moves the count is a choice box, which always
+        parses, so a bad number elsewhere never blocks the count.
         """
         raw: dict = {}
         for spec in specs_for(self.tier):
@@ -222,7 +229,25 @@ class ModelPanel(QWidget):
         self._armed = False
         self.btn_tune.setText("Auto-tune")
 
+    def _refresh_search_controls(self) -> None:
+        """Show Auto-tune only where a search has something to spend a budget on."""
+        iterative = is_iterative(self.tier)
+        self.btn_tune.setVisible(iterative)
+        self.extended_check.setVisible(iterative)
+        if iterative:
+            # Switching back has to repaint the estimate: the note replaced it,
+            # and _refresh_estimate refuses to run on a closed-form tier.
+            self._refresh_estimate()
+        else:
+            self._disarm()
+            self.estimate_label.setText(CLOSED_FORM_NOTE)
+            self.estimate_label.setStyleSheet(f"color:{COLORS['signal_blue']};")
+
     def _refresh_estimate(self) -> None:
+        if not is_iterative(self.tier):
+            # The note owns this label on a closed-form tier; a rate measured
+            # under another tier must not repaint a cost estimate over it.
+            return
         if self._rate is None:
             self.estimate_label.setText(f"{TUNE_CONFIGS} configs · estimating…")
             self.estimate_label.setStyleSheet(f"color:{COLORS['signal_blue']};")
@@ -256,6 +281,7 @@ class ModelPanel(QWidget):
 
     def _on_tier_changed(self) -> None:
         self._build_form()
+        self._refresh_search_controls()
         self.clear_error()
         self._refresh_advisory()
         self.tier_changed.emit(self.tier)
@@ -274,8 +300,9 @@ class ModelPanel(QWidget):
                 for choice in spec.choices:
                     editor.addItem(str(choice), choice)
                 editor.setCurrentIndex(list(spec.choices).index(spec.default))
-                if spec.name == "hidden_layer_sizes":
-                    editor.currentIndexChanged.connect(self._refresh_advisory)
+                # Choice editors are the ones the parameter count reads, so any
+                # of them changing invalidates the advisory.
+                editor.currentIndexChanged.connect(self._refresh_advisory)
             else:
                 editor = QLineEdit(self._format(spec, defaults[spec.name]))
             editor.setToolTip(spec.help)
