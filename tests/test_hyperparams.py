@@ -150,17 +150,74 @@ def test_sklearn_tier_uses_its_own_hyperparameter_names():
 
 
 def test_suggested_values_always_pass_validation():
+    from autofork.core.hyperparams import is_iterative
+
     for tier in HYPERPARAM_SCHEMA:
+        if not is_iterative(tier):
+            continue
         for state in ("still_improving", "plateau", "diverging"):
             suggestion = suggest_next(verdict(state), tier, defaults_for(tier))
             assert validate_hyperparams(tier, suggestion.values) == suggestion.values
 
 
-def test_every_tier_declares_its_lr_and_epoch_roles():
+def test_every_iterative_tier_declares_its_lr_and_epoch_roles():
+    """Closed-form tiers declare no roles — that absence is what marks them."""
+    from autofork.core.hyperparams import is_iterative
+
     for tier, specs in HYPERPARAM_SCHEMA.items():
+        if not is_iterative(tier):
+            continue
         names = {spec.name for spec in specs}
         assert TIER_ROLES[tier]["lr"] in names
         assert TIER_ROLES[tier]["epochs"] in names
+
+
+def test_pcr_schema_has_exactly_one_hyperparameter():
+    specs = HYPERPARAM_SCHEMA["pcr"]
+    assert len(specs) == 1
+    assert specs[0].name == "n_components"
+    assert specs[0].kind == "choice"
+    assert specs[0].default == "auto"
+    assert specs[0].choices == ("auto", 1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
+
+
+def test_pcr_rejects_a_component_count_outside_its_choices():
+    with pytest.raises(HyperparamError) as excinfo:
+        validate_hyperparams("pcr", {"n_components": 11})
+    assert excinfo.value.field == "n_components"
+
+
+def test_is_iterative_marks_the_closed_form_tier():
+    from autofork.core.hyperparams import is_iterative
+
+    assert is_iterative("hybrid-mlp-cnn") is True
+    assert is_iterative("pcr") is False
+    with pytest.raises(ValueError):
+        is_iterative("nope")
+
+
+def test_progress_unit_names_what_one_report_is():
+    from autofork.core.hyperparams import progress_unit
+
+    assert progress_unit("hybrid-mlp-cnn") == "epoch"
+    assert progress_unit("pcr") == "component"
+
+
+def test_pcr_param_count_is_loadings_plus_coefficients():
+    from autofork.core.hyperparams import n_params
+
+    # 10 loadings per component, plus 2 coefficients per component, plus 2
+    # intercepts.
+    assert n_params("pcr", {"n_components": 3}) == 38
+    assert n_params("pcr", {"n_components": 10}) == 122
+    # "auto" is reported at the worst case the sweep can reach.
+    assert n_params("pcr", {"n_components": "auto"}) == 122
+
+
+def test_a_closed_form_tier_gets_no_retry_suggestion():
+    """PCR has one knob and the sweep already tried every setting of it."""
+    for state in ("still_improving", "plateau", "diverging"):
+        assert suggest_next(verdict(state), "pcr", defaults_for("pcr")) is None
 
 
 def test_param_counts_are_exact():
