@@ -165,8 +165,10 @@ class SklearnPlaceholder:
 
 
 from autofork.core.model_hybrid import HYBRID_TIER, HybridMLPCNN  # noqa: E402
+from autofork.core.model_pcr import PCR_TIER, PCRRegressor  # noqa: E402
 
 MODEL_TIERS = {
+    PCR_TIER: PCRRegressor,               # "pcr" — the default tier
     MODEL_TIER: SklearnPlaceholder,       # "sklearn-placeholder"
     HYBRID_TIER: HybridMLPCNN,            # "hybrid-mlp-cnn"
 }

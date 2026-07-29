@@ -85,7 +85,21 @@ def test_factory_unknown_tier_raises():
 
 
 def test_model_tiers_registry():
-    assert set(MODEL_TIERS) == {"sklearn-placeholder", "hybrid-mlp-cnn"}
+    assert set(MODEL_TIERS) == {"pcr", "sklearn-placeholder", "hybrid-mlp-cnn"}
+
+
+def test_pcr_is_the_first_registered_tier():
+    """The model panel builds its combo in declaration order, so first is the
+    default the engineer sees."""
+    assert next(iter(MODEL_TIERS)) == "pcr"
+
+
+def test_factory_pcr():
+    from autofork.core.model_pcr import PCRRegressor
+
+    m = make_regressor("pcr", seed=1, n_components=3)
+    assert isinstance(m, PCRRegressor)
+    assert m.n_components == 3
 
 
 def test_fit_accepts_hyperparameters():
