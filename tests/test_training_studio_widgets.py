@@ -371,10 +371,11 @@ def test_set_values_prefills_the_form(qtbot):
     assert panel.values()["batch_size"] == 32
 
 
-def test_extended_checkbox_defaults_off(qtbot):
+def test_the_tuning_toggle_defaults_off(qtbot):
+    """The panel opens as a plain form; searching is something you opt into."""
     panel = ModelPanel()
     qtbot.addWidget(panel)
-    assert panel.extended is False
+    assert panel.tuning is False
 
 
 def test_an_out_of_range_entry_raises_with_its_field(qtbot):
@@ -411,7 +412,8 @@ def tuning_panel(qtbot):
 
 def test_the_panel_offers_tuning_with_no_estimate_yet(qtbot):
     panel = tuning_panel(qtbot)
-    assert panel.btn_tune.text() == "Auto-tune"
+    panel.set_tuning(True)
+    assert panel.btn_tune.text() == "Run search"
     assert "12 configs" in panel.estimate_label.text()
 
 
@@ -447,7 +449,7 @@ def test_a_long_estimate_needs_a_second_click(qtbot):
     panel.btn_tune.click()
     assert requested == [1]
     assert panel.tune_armed is False
-    assert panel.btn_tune.text() == "Auto-tune"
+    assert panel.btn_tune.text() == "Run search"
 
 
 def test_a_long_estimate_is_shown_in_amber(qtbot):
@@ -530,13 +532,17 @@ def test_the_panel_hides_search_controls_on_a_closed_form_tier(qtbot):
     panel = ModelPanel()
     qtbot.addWidget(panel)
     assert panel.btn_tune.isHidden()
-    assert panel.extended_check.isHidden()
+    assert panel.tuning_check.isHidden()
     assert panel.estimate_label.text() == CLOSED_FORM_NOTE
 
     panel.set_tier("hybrid-mlp-cnn")
-    assert not panel.btn_tune.isHidden()
-    assert not panel.extended_check.isHidden()
+    # The toggle appears, but the search controls stay hidden behind it.
+    assert not panel.tuning_check.isHidden()
+    assert panel.btn_tune.isHidden()
     assert panel.estimate_label.text() != CLOSED_FORM_NOTE
+
+    panel.set_tuning(True)
+    assert not panel.btn_tune.isHidden()
 
 
 def test_a_measured_rate_never_overwrites_the_closed_form_note(qtbot):
@@ -630,3 +636,150 @@ def test_the_combo_carries_the_full_tier_name_as_a_tooltip(qtbot):
     assert panel.tier_combo.toolTip() == TIER_LABELS["pcr"]
     panel.set_tier("hybrid-mlp-cnn")
     assert panel.tier_combo.toolTip() == TIER_LABELS["hybrid-mlp-cnn"]
+
+
+def searching_panel(qtbot):
+    """A panel on an iterative tier with the Tuning toggle open."""
+    panel = ModelPanel()
+    qtbot.addWidget(panel)
+    panel.set_tier("hybrid-mlp-cnn")
+    panel.set_tuning(True)
+    return panel
+
+
+def test_a_closed_form_tier_offers_no_tuning_toggle(qtbot):
+    """PCR sweeps its one knob on every train, so there is nothing to search."""
+    panel = ModelPanel()
+    qtbot.addWidget(panel)
+    panel.set_tier("pcr")
+    assert panel.tuning_check.isHidden()
+
+
+def test_toggling_tuning_replaces_the_value_editors_with_ranges(qtbot):
+    panel = ModelPanel()
+    qtbot.addWidget(panel)
+    panel.set_tier("hybrid-mlp-cnn")
+    assert "lr" in panel.editors
+    panel.set_tuning(True)
+    assert "lr_low" in panel.editors
+    assert "lr_high" in panel.editors
+    panel.set_tuning(False)
+    assert "lr" in panel.editors
+    assert "lr_low" not in panel.editors
+
+
+def test_the_epoch_parameter_keeps_a_single_value_while_tuning(qtbot):
+    """The ladder owns epochs, so it is never offered as a range."""
+    panel = searching_panel(qtbot)
+    assert "epochs" in panel.editors
+    assert "epochs_low" not in panel.editors
+    assert "epochs" not in panel.search_checks
+
+
+def test_tier_two_parameters_start_unticked(qtbot):
+    panel = searching_panel(qtbot)
+    assert panel.search_checks["lr"].isChecked()
+    assert not panel.search_checks["weight_decay"].isChecked()
+
+
+def test_the_search_space_covers_only_the_ticked_parameters(qtbot):
+    panel = searching_panel(qtbot)
+    panel.search_checks["batch_size"].setChecked(False)
+    assert [spec.name for spec in panel.search_space()] == ["lr"]
+
+
+def test_the_search_space_carries_the_narrowed_bounds(qtbot):
+    panel = searching_panel(qtbot)
+    panel.search_checks["batch_size"].setChecked(False)
+    panel.editors["lr_low"].setText("2e-4")
+    panel.editors["lr_high"].setText("5e-4")
+    spec = panel.search_space()[0]
+    assert (spec.low, spec.high) == (2e-4, 5e-4)
+
+
+def test_a_range_outside_the_schema_reports_against_its_own_editor(qtbot):
+    panel = searching_panel(qtbot)
+    panel.editors["lr_high"].setText("0.5")
+    with pytest.raises(HyperparamError) as excinfo:
+        panel.search_space()
+    assert excinfo.value.field == "lr_high"
+
+
+def test_an_unparseable_bound_reports_against_its_own_editor(qtbot):
+    panel = searching_panel(qtbot)
+    panel.editors["lr_low"].setText("small")
+    with pytest.raises(HyperparamError) as excinfo:
+        panel.search_space()
+    assert excinfo.value.field == "lr_low"
+
+
+def test_nothing_ticked_means_no_search_to_run(qtbot):
+    """A disabled control that explains itself beats an error after the click."""
+    panel = searching_panel(qtbot)
+    for check in panel.search_checks.values():
+        check.setChecked(False)
+    assert panel.can_search is False
+    assert not panel.btn_tune.isEnabled()
+
+
+def test_ticking_a_parameter_re_enables_the_search(qtbot):
+    panel = searching_panel(qtbot)
+    for check in panel.search_checks.values():
+        check.setChecked(False)
+    panel.search_checks["lr"].setChecked(True)
+    assert panel.can_search is True
+    assert panel.btn_tune.isEnabled()
+
+
+def test_the_config_count_defaults_to_the_row_scaled_budget(qtbot):
+    """The dead-code fix: 78 rows means 15 configurations, not the constant 12."""
+    panel = ModelPanel()
+    qtbot.addWidget(panel)
+    panel.set_tier("hybrid-mlp-cnn")
+    panel.set_rows(78)
+    assert panel.configs == 15
+
+
+def test_the_estimate_follows_the_config_count(qtbot):
+    panel = searching_panel(qtbot)
+    panel.set_rate(0.02)
+    panel.configs_edit.setText("30")
+    assert "30 configs" in panel.estimate_label.text()
+
+
+def test_a_config_count_below_the_tpe_startup_is_rejected(qtbot):
+    """Below ~5 every draw is TPE's random startup, so the search would be a
+    random search wearing a Bayesian label."""
+    panel = searching_panel(qtbot)
+    panel.configs_edit.setText("2")
+    with pytest.raises(HyperparamError) as excinfo:
+        panel.search_space()
+    assert excinfo.value.field == "configs"
+
+
+def test_a_config_count_above_the_ceiling_is_rejected(qtbot):
+    panel = searching_panel(qtbot)
+    panel.configs_edit.setText("500")
+    with pytest.raises(HyperparamError) as excinfo:
+        panel.search_space()
+    assert excinfo.value.field == "configs"
+
+
+def test_a_running_search_freezes_the_toggle_and_the_budget(qtbot):
+    """The toggle rebuilds the form, so it must not move while a worker runs."""
+    panel = searching_panel(qtbot)
+    panel.set_enabled_inputs(False)
+    assert panel.tuning_check.isEnabled() is False
+    assert panel.configs_row.isEnabled() is False
+    panel.set_enabled_inputs(True)
+    assert panel.tuning_check.isEnabled() is True
+    assert panel.configs_row.isEnabled() is True
+
+
+def test_an_engineers_tick_survives_closing_and_reopening_the_toggle(qtbot):
+    """Toggling off to read the values back must not silently rearm tier 2."""
+    panel = searching_panel(qtbot)
+    panel.search_checks["weight_decay"].setChecked(True)
+    panel.set_tuning(False)
+    panel.set_tuning(True)
+    assert panel.search_checks["weight_decay"].isChecked()
