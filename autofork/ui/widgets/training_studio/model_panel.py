@@ -5,7 +5,7 @@ needs no change here.
 """
 from __future__ import annotations
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -30,14 +30,52 @@ from autofork.core.hyperparams import (
 from autofork.core.tuning import TUNE_CONFIGS, WARN_SECONDS, estimate_seconds
 from autofork.ui.theme import COLORS
 
+# Spelled out, not abbreviated-and-spelled-out. "PCR (Principal Component
+# Regression)" said the same thing twice and needed 283 px inside a combo the
+# fixed 280 px rail affords 258 -- so Qt clipped it to "...Component Regressi"
+# and elided the dropdown entry to "Principal Co...onent Regression". The rail
+# cannot grow: the attempt table beside it is already 4 px over its own budget.
+# The `pcr` tier id still carries the abbreviation in the attempt table's Model
+# column and in run_meta.json.
 TIER_LABELS = {
-    "pcr": "PCR (Principal Component Regression)",
+    "pcr": "Principal Component Regression",
     "hybrid-mlp-cnn": "Hybrid MLP+CNN (PyTorch)",
 }
 
 # Shown where the cost estimate would be. A closed-form tier sweeps its own
 # settings on every train, so a search has nothing left to allocate.
 CLOSED_FORM_NOTE = "PCR sweeps all components on every train — no search needed."
+
+# Item padding the popup needs beyond the raw text width.
+_POPUP_PADDING_PX = 24
+
+
+class _TierCombo(QComboBox):
+    """A combo whose popup is sized when it opens, not when it is built.
+
+    The theme's stylesheet lands after `__init__`, and it grows the font: the
+    same label measures 172 px unpolished and 201 px in the running app. A width
+    computed in the constructor is therefore always too small, which is how the
+    dropdown ended up eliding a name it had room for. Measuring at `showPopup`
+    is the only point guaranteed to see the font the user will read.
+    """
+
+    def size_popup(self) -> None:
+        metrics = self.fontMetrics()
+        widest = max(
+            (metrics.horizontalAdvance(self.itemText(index))
+             for index in range(self.count())),
+            default=0,
+        )
+        view = self.view()
+        view.setTextElideMode(Qt.ElideNone)
+        # Room for the item's own left/right padding, so the last glyph is not
+        # flush against the popup frame.
+        view.setMinimumWidth(widest + _POPUP_PADDING_PX)
+
+    def showPopup(self) -> None:  # noqa: N802 - Qt's casing
+        self.size_popup()
+        super().showPopup()
 
 
 class ModelPanel(QWidget):
@@ -51,9 +89,15 @@ class ModelPanel(QWidget):
         self._rows: int | None = None
         self._armed = False
 
-        self.tier_combo = QComboBox()
+        # Qt's default elide mode is ElideMiddle, which gutted the longest name
+        # into "Principal Co...onent Regression" precisely where the engineer is
+        # comparing tiers. _TierCombo sizes its popup on open instead, so the
+        # dropdown always renders a name in full even though the closed box is
+        # bounded by the rail.
+        self.tier_combo = _TierCombo()
         for tier in HYPERPARAM_SCHEMA:
             self.tier_combo.addItem(TIER_LABELS.get(tier, tier), tier)
+        self.tier_combo.size_popup()
         self.tier_combo.currentIndexChanged.connect(self._on_tier_changed)
 
         self.form_host = QWidget()
@@ -104,6 +148,7 @@ class ModelPanel(QWidget):
         layout.addWidget(self.error_label)
 
         self._build_form()
+        self._refresh_tier_tooltip()
         self._refresh_search_controls()
         self._refresh_estimate()
 
@@ -228,6 +273,10 @@ class ModelPanel(QWidget):
         self._armed = False
         self.btn_tune.setText("Auto-tune")
 
+    def _refresh_tier_tooltip(self) -> None:
+        """Hover fallback, so the name stays readable whatever the rail affords."""
+        self.tier_combo.setToolTip(self.tier_combo.currentText())
+
     def _refresh_search_controls(self) -> None:
         """Show Auto-tune only where a search has something to spend a budget on."""
         iterative = is_iterative(self.tier)
@@ -280,6 +329,7 @@ class ModelPanel(QWidget):
 
     def _on_tier_changed(self) -> None:
         self._build_form()
+        self._refresh_tier_tooltip()
         self._refresh_search_controls()
         self.clear_error()
         self._refresh_advisory()

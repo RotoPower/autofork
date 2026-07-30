@@ -556,3 +556,77 @@ def test_pcr_never_trips_the_parameter_advisory(qtbot):
     qtbot.addWidget(panel)
     panel.set_rows(62)
     assert panel.advisory_label.isHidden()
+
+
+def test_every_tier_label_fits_the_combo_without_clipping(qtbot):
+    """The rail is a fixed 280 px and the attempt table has no spare width to
+    give, so a label that overflows gets truncated rather than widening anything.
+
+    The app's stylesheet must be applied for this to mean anything: its combo
+    padding is most of the chrome, and without it the widget measures 250 px
+    where the running app needs 283 -- the version of this test that skipped
+    build_qss() passed while the shipped UI clipped.
+    """
+    from autofork.ui.theme import build_qss
+    from autofork.ui.widgets.training_studio.model_panel import ModelPanel, TIER_LABELS
+
+    panel = ModelPanel()
+    qtbot.addWidget(panel)
+    panel.setStyleSheet(build_qss())
+    panel.ensurePolished()
+    combo = panel.tier_combo
+    combo.ensurePolished()
+    metrics = combo.fontMetrics()
+    # What the rail leaves the combo after the surrounding layout's margins.
+    affordable = 280 - 2 * 11
+    chrome = combo.sizeHint().width() - max(
+        metrics.horizontalAdvance(label) for label in TIER_LABELS.values()
+    )
+    for label in TIER_LABELS.values():
+        needed = metrics.horizontalAdvance(label) + chrome
+        assert needed <= affordable, (
+            f"{label!r} needs {needed} px, rail affords {affordable} px"
+        )
+
+
+def test_the_dropdown_never_elides_a_tier_name(qtbot):
+    """Qt's default ElideMiddle turned a label into
+    'Principal Co...onent Regression' -- unreadable exactly where the engineer
+    is choosing between tiers.
+
+    Sized under the app's stylesheet and after polish, because that is when the
+    font is the one the user reads: a width computed in `__init__` measured the
+    unpolished font and came out 29 px short, eliding a name the popup had room
+    for. `size_popup` is what `showPopup` calls, so this covers the real path
+    without putting a popup on screen.
+    """
+    from PySide6.QtCore import Qt
+
+    from autofork.ui.theme import build_qss
+    from autofork.ui.widgets.training_studio.model_panel import ModelPanel, TIER_LABELS
+
+    panel = ModelPanel()
+    qtbot.addWidget(panel)
+    panel.setStyleSheet(build_qss())
+    panel.ensurePolished()
+    combo = panel.tier_combo
+    combo.ensurePolished()
+    combo.size_popup()
+
+    view = combo.view()
+    assert view.textElideMode() == Qt.ElideNone
+    widest = max(
+        combo.fontMetrics().horizontalAdvance(label)
+        for label in TIER_LABELS.values()
+    )
+    assert view.minimumWidth() >= widest
+
+
+def test_the_combo_carries_the_full_tier_name_as_a_tooltip(qtbot):
+    from autofork.ui.widgets.training_studio.model_panel import ModelPanel, TIER_LABELS
+
+    panel = ModelPanel()
+    qtbot.addWidget(panel)
+    assert panel.tier_combo.toolTip() == TIER_LABELS["pcr"]
+    panel.set_tier("hybrid-mlp-cnn")
+    assert panel.tier_combo.toolTip() == TIER_LABELS["hybrid-mlp-cnn"]
