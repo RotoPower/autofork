@@ -25,7 +25,7 @@ from autofork.core.hyperparams import (
     suggest_next,
 )
 from autofork.core.training import AttemptRecord
-from autofork.core.tuning import TUNE_CONFIGS, format_trial, top_trials
+from autofork.core.tuning import format_trial, top_trials
 from autofork.ui.theme import BADGE_STATES, amber_style
 from autofork.ui.widgets.training_studio.attempt_table import AttemptTable
 from autofork.ui.widgets.training_studio.live_chart import LiveLossChart
@@ -50,7 +50,7 @@ def _badge(text: str) -> QLabel:
 
 class TrainingStudioDialog(QDialog):
     request_train = Signal(object, str, int, object)
-    request_tune = Signal(object, str, int, int, bool)
+    request_tune = Signal(object, str, int, int, object)
     request_probe = Signal(object, str, int)
     model_accepted = Signal(object)  # TrainingOutcome
 
@@ -71,10 +71,6 @@ class TrainingStudioDialog(QDialog):
         self._last_record = None
         self._last_tuning = None
         self._probed = False
-        # Instance-level so tests can shrink the ladder; the ladder's own shape
-        # is covered by tests/test_tuning.py, not by driving the whole window.
-        self.tune_configs = TUNE_CONFIGS
-
         self._build_ui()
         self._start_worker()
         self._refresh_stages()
@@ -121,7 +117,9 @@ class TrainingStudioDialog(QDialog):
 
         self.banner = VerdictBanner()
         self.banner.suggestion_accepted.connect(self._on_suggestion)
-        self.banner.tune_requested.connect(lambda: self._start_tuning())
+        self.banner.tune_requested.connect(
+            lambda: self._start_tuning(from_banner=True)
+        )
         self.model_panel.tune_requested.connect(lambda: self._start_tuning())
         self.chart = LiveLossChart()
         self.chart.set_progress_unit(progress_unit(self.model_panel.tier))
@@ -291,26 +289,36 @@ class TrainingStudioDialog(QDialog):
                 self.thread.start()
             self.request_train.emit(self._matrix, tier, self._seed, hyperparams)
 
-    def _start_tuning(self, direct: bool = False) -> None:
+    def _start_tuning(self, direct: bool = False, from_banner: bool = False) -> None:
         """Begin one search. `direct=True` runs it on this thread, for tests."""
         if self._matrix is None or self._training:
             return
         self.model_panel.clear_error()
+        tier = self.model_panel.tier
+        # The banner's plateau advice is one click and arrives with the toggle
+        # off, which would read as an empty space. Open it first, and leave it
+        # open: the engineer should see which space their click just spent.
+        if from_banner and not self.model_panel.tuning:
+            self.model_panel.set_tuning(True)
+        # Validated before the training state is entered, so a rejected range
+        # reports its field and leaves the dialog idle rather than wedged.
+        try:
+            specs = self.model_panel.search_space()
+        except HyperparamError as exc:
+            self.model_panel.set_error(exc.field, str(exc))
+            return
+        n_configs = self.model_panel.configs
         self._set_training(True)
         # No total yet: the ladder runs more trials than n_configs (12 -> 4 -> 2
         # is 18), and the worker's first trial signal carries the real figure.
         self.tune_status.setText("Searching · starting…")
-        tier = self.model_panel.tier
-        extended = self.model_panel.extended
         if direct:
-            self.worker.tune(
-                self._matrix, tier, self._seed, self.tune_configs, extended
-            )
+            self.worker.tune(self._matrix, tier, self._seed, n_configs, specs)
         else:
             if not self.thread.isRunning():
                 self.thread.start()
             self.request_tune.emit(
-                self._matrix, tier, self._seed, self.tune_configs, extended
+                self._matrix, tier, self._seed, n_configs, specs
             )
 
     def _on_stop(self) -> None:
@@ -363,6 +371,13 @@ class TrainingStudioDialog(QDialog):
     def _on_tuned(self, result) -> None:
         """Fill stage 2 with the proposal. Tuning never accepts a model itself."""
         self._last_tuning = result
+        # Close the toggle *before* filling the form: the winner belongs in the
+        # ordinary value fields, and while the toggle is open those fields do
+        # not exist -- the searched parameters carry range editors instead.
+        # Train then always reads single values and never has to ask what mode
+        # the panel is in. The panel keeps the ranges, so toggling back on
+        # restores the space for a second, narrower search.
+        self.model_panel.set_tuning(False)
         self.model_panel.set_values(result.hyperparams)
         self._next_source = "tuned"
         ending = "stopped early" if result.cancelled else "done"

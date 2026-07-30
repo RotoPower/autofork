@@ -42,7 +42,10 @@ def studio(qtbot):
     dialog.set_matrix(fake_matrix(), seed=42)
     dialog.model_panel.set_tier("hybrid-mlp-cnn")
     dialog.model_panel.set_values({"epochs": 50})
-    dialog.tune_configs = 2  # ladder(2) -> 2 + 1 + 1 = 4 trials
+    # set_matrix sizes the budget to the row count (80 rows -> 15 configs, 22
+    # trials), which is far more than these tests need. 5 is the panel's floor:
+    # ladder(5) -> 5 + 1 + 1 = 7 trials.
+    dialog.model_panel.configs_edit.setText("5")
     return dialog
 
 
@@ -207,7 +210,8 @@ def test_a_search_prefills_the_form(studio):
 
 def test_a_search_reports_its_trials(studio):
     tune_once(studio)
-    assert "4" in studio.tune_status.text()
+    trials = len(studio.last_tuning_result.trials)
+    assert f"{trials} trials" in studio.tune_status.text()
 
 
 def test_a_search_reports_its_best_configurations(studio):
@@ -293,3 +297,60 @@ def test_switching_tier_reunits_the_chart_and_clears_the_rate(qtbot):
     assert dialog.chart.progress_unit == "component"
     dialog.model_panel.set_tier("hybrid-mlp-cnn")
     assert dialog.chart.progress_unit == "epoch"
+
+
+def test_a_finished_search_hands_back_single_values(studio):
+    """The toggle flips off so Train always reads single values, never a mode."""
+    studio.model_panel.set_tuning(True)
+    tune_once(studio)
+    assert studio.model_panel.tuning is False
+    assert "lr" in studio.model_panel.editors
+    assert "lr_low" not in studio.model_panel.editors
+
+
+def test_the_search_uses_the_panel_budget_not_a_constant(studio):
+    """The dead-code fix, end to end: the ladder gets what the field says."""
+    studio.model_panel.set_tuning(True)
+    studio.model_panel.configs_edit.setText("6")
+    tune_once(studio)
+    assert studio.last_tuning_result.configs == 6
+
+
+def test_the_search_covers_only_the_ticked_parameters(studio):
+    studio.model_panel.set_tuning(True)
+    studio.model_panel.search_checks["batch_size"].setChecked(False)
+    tune_once(studio)
+    assert set(studio.last_tuning_result.search_space) == {"lr"}
+
+
+def test_a_bad_range_is_reported_and_no_search_starts(studio):
+    studio.model_panel.set_tuning(True)
+    studio.model_panel.editors["lr_high"].setText("0.9")
+    tune_once(studio)
+    assert not studio.model_panel.error_label.isHidden()
+    assert studio.last_tuning_result is None
+
+
+def test_a_rejected_range_leaves_the_dialog_idle(studio):
+    """Validation runs before the training state, so a typo does not wedge it."""
+    studio.model_panel.set_tuning(True)
+    studio.model_panel.editors["lr_high"].setText("0.9")
+    tune_once(studio)
+    assert studio.btn_train.isEnabled()
+
+
+def test_a_search_started_with_the_toggle_off_opens_it_first(studio):
+    """The verdict banner's plateau advice launches a search in one click. With
+    the toggle off there is no space to search, so the toggle has to open."""
+    assert studio.model_panel.tuning is False
+    studio._start_tuning(direct=True, from_banner=True)
+    assert studio.last_tuning_result is not None
+    assert studio.last_tuning_result.search_space
+
+
+def test_a_closed_toggle_searches_the_tier_default(studio):
+    """No space defined means the default one, not an empty one."""
+    assert studio.model_panel.tuning is False
+    assert studio.model_panel.search_space() is None
+    tune_once(studio)
+    assert set(studio.last_tuning_result.search_space) == {"lr", "batch_size"}

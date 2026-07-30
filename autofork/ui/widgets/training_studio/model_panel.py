@@ -227,8 +227,15 @@ class ModelPanel(QWidget):
             return True
         return any(check.isChecked() for check in self.search_checks.values())
 
-    def search_space(self) -> tuple:
-        """The ticked parameters, narrowed to their editors. Raises (NFR-4)."""
+    def search_space(self) -> tuple | None:
+        """The ticked parameters, narrowed to their editors. Raises (NFR-4).
+
+        `None` when the toggle is closed — the engineer has defined no space, so
+        the tier's default applies, which is what `quick_tune(specs=None)` means.
+        Returning an empty tuple instead would ask the ladder to vary nothing.
+        """
+        if not self.tuning:
+            return None
         text = self.configs_edit.text().strip()
         try:
             n_configs = int(float(text))
@@ -391,8 +398,11 @@ class ModelPanel(QWidget):
         """
         raw: dict = {}
         for spec in specs_for(self.tier):
-            editor = self.editors[spec.name]
-            if spec.kind == "choice":
+            # A searched parameter has a range instead of a value editor, so it
+            # contributes no single setting to count. n_params falls back to the
+            # spec default for anything missing.
+            editor = self.editors.get(spec.name)
+            if editor is not None and spec.kind == "choice":
                 raw[spec.name] = editor.currentData()
         return raw
 
