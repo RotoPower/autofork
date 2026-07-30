@@ -70,15 +70,17 @@ class TrainingWorker(QObject):
             return None
         return split_matrix(df, seed=seed)
 
-    @Slot(object, str, int, int, bool)
+    @Slot(object, str, int, int, object)
     def tune(
-        self, df, tier: str, seed: int, n_configs: int = 0,
-        extended: bool = False,
+        self, df, tier: str, seed: int, n_configs: int = 0, specs=None,
     ) -> None:
         """Run the search ladder, streaming one signal per trial.
 
         `n_configs=0` means "scale to the matrix" — the default the app uses.
         Tests pass an explicit small value to keep the ladder short.
+
+        `specs=None` means the tier's default space; the Studio passes the
+        engineer's narrowed specs instead.
         """
         try:
             self._cancel.clear()
@@ -98,7 +100,7 @@ class TrainingWorker(QObject):
                     index, total, record
                 ),
                 should_stop=self._cancel.is_set,
-                extended=extended,
+                specs=specs,
                 n_train=len(X_train),
             )
             self.tuned.emit(result)

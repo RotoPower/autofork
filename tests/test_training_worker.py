@@ -217,3 +217,55 @@ def test_a_cancelled_pcr_run_reports_the_component_it_stopped_at(qtbot):
     worker.train(fake_matrix(), "pcr", 42, {"n_components": "auto"})
     assert outcomes[0].cancelled is True
     assert outcomes[0].verdict.reason.startswith("Stopped by you at component ")
+
+
+def _narrowed_lr(low=1e-4, high=2e-4):
+    from autofork.core.hyperparams import narrow, searchable_specs
+
+    lr = {s.name: s for s in searchable_specs("hybrid-mlp-cnn")}["lr"]
+    return (narrow(lr, low=low, high=high),)
+
+
+def test_tune_searches_only_the_given_space(qtbot):
+    """The panel's narrowed specs must survive the hop into the worker."""
+    worker = TrainingWorker()
+    _, results, failures = collect_tuning(worker)
+    worker.tune(fake_matrix(), "hybrid-mlp-cnn", 42, 2, _narrowed_lr())
+    assert not failures
+    for record in results[0].trials:
+        assert 1e-4 <= record.hyperparams["lr"] <= 2e-4
+        assert set(record.hyperparams) == {"lr"}
+
+
+def test_the_slot_signature_survives_a_queued_connection(qtbot):
+    """A stale @Slot decorator fails at call time, not at import -- so pin it.
+
+    The signal is emitted rather than the method called directly, which is the
+    only path that exercises Qt's own argument marshalling.
+    """
+    from PySide6.QtCore import QObject, Signal
+
+    class Emitter(QObject):
+        request = Signal(object, str, int, int, object)
+
+    worker = TrainingWorker()
+    _, results, failures = collect_tuning(worker)
+    emitter = Emitter()
+    emitter.request.connect(worker.tune)
+    emitter.request.emit(fake_matrix(), "hybrid-mlp-cnn", 42, 2, _narrowed_lr())
+    assert not failures
+    assert len(results) == 1
+    assert set(results[0].search_space) == {"lr"}
+
+
+def test_a_zero_budget_scales_to_the_matrix(qtbot):
+    """The regression guard for the dead-code bug: 78 rows must reach the ladder
+    as 15 configurations, not the constant 12."""
+    from autofork.core.tuning import configs_for_rows
+
+    assert configs_for_rows(78) == 15
+    worker = TrainingWorker()
+    _, results, failures = collect_tuning(worker)
+    worker.tune(fake_matrix(78), "hybrid-mlp-cnn", 42, 0, _narrowed_lr())
+    assert not failures
+    assert results[0].configs == 15
