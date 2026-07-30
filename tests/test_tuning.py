@@ -6,6 +6,8 @@ from autofork.core.hyperparams import (
     HYPERPARAM_SCHEMA,
     TIER_ROLES,
     is_iterative,
+    narrow,
+    searchable_specs,
     validate_hyperparams,
 )
 from autofork.core.tuning import (
@@ -38,19 +40,19 @@ def searchable_tiers():
 def one_config(tier, seed=0):
     """Draw a single configuration through a throwaway study.
 
-    Extended so the full searched space (both tiers of parameters) is drawn,
-    matching the coverage these tests pin.
+    Drawn over the full searchable space (both tiers of parameters), matching
+    the coverage these tests pin.
     """
     study = make_study(seed)
     trial = study.ask()
-    config = suggest_config(search_specs(tier, extended=True), trial)
+    config = suggest_config(searchable_specs(tier), trial)
     study.tell(trial, 1.0)
     return config
 
 
 def draw_many(tier, seed, count):
     """Draw `count` configurations, telling each a distinct score so TPE learns."""
-    specs = search_specs(tier, extended=True)
+    specs = searchable_specs(tier)
     study = make_study(seed)
     drawn = []
     for step in range(count):
@@ -68,15 +70,15 @@ def test_search_spaces_cover_every_searchable_tier():
 def test_the_epoch_parameter_is_never_searched():
     """The ladder sets epochs per rung; searching that parameter would fight it."""
     for tier in searchable_tiers():
-        specs = search_specs(tier, extended=True)
+        specs = searchable_specs(tier)
         assert TIER_ROLES[tier]["epochs"] not in {spec.name for spec in specs}
 
 
 def test_search_space_is_the_rest_of_the_schema():
-    """Extended search covers every schema parameter except the ladder's epoch."""
+    """Everything the panel can offer is the schema minus the ladder's epoch."""
     for tier in searchable_tiers():
         specs = HYPERPARAM_SCHEMA[tier]
-        searched = {spec.name for spec in search_specs(tier, extended=True)}
+        searched = {spec.name for spec in searchable_specs(tier)}
         assert searched == {spec.name for spec in specs} - {TIER_ROLES[tier]["epochs"]}
 
 
@@ -121,7 +123,7 @@ def test_continuous_parameters_are_searched_on_a_log_scale():
 
     weight_decay is zero-reachable, so its log range only registers on trials
     that took the positive branch; scan a handful until one does."""
-    specs = search_specs("hybrid-mlp-cnn", extended=True)
+    specs = searchable_specs("hybrid-mlp-cnn")
     study = make_study(0)
     saw_wd_log = False
     for _ in range(20):
@@ -291,18 +293,71 @@ def test_default_search_covers_tier_one_only():
     assert names == {"lr", "batch_size"}
 
 
-def test_extended_search_adds_tier_two():
-    from autofork.core.tuning import search_specs
-    names = {s.name for s in search_specs("hybrid-mlp-cnn", extended=True)}
-    assert names == {"lr", "batch_size", "weight_decay"}
+def test_tier_two_is_searchable_but_not_default():
+    """`Extended search` is gone; the panel's per-parameter checkbox replaced it."""
+    assert "weight_decay" in {s.name for s in searchable_specs("hybrid-mlp-cnn")}
+    assert "weight_decay" not in {s.name for s in search_specs("hybrid-mlp-cnn")}
+
+
+def _narrowed_lr(low=1e-4, high=3e-4):
+    """The lr spec alone, tightened — a one-dimensional search space."""
+    lr = {s.name: s for s in searchable_specs("hybrid-mlp-cnn")}["lr"]
+    return (narrow(lr, low=low, high=high),)
+
+
+def test_a_given_space_bounds_every_proposal():
+    X, y = small_xy()
+    result = quick_tune(
+        "hybrid-mlp-cnn", X, y, seed=0, n_configs=4, specs=_narrowed_lr()
+    )
+    for record in result.trials:
+        assert 1e-4 <= record.hyperparams["lr"] <= 3e-4
+
+
+def test_a_given_space_fixes_every_parameter_it_omits():
+    """Parameters left out of `specs` are not searched at all."""
+    X, y = small_xy()
+    result = quick_tune(
+        "hybrid-mlp-cnn", X, y, seed=0, n_configs=4, specs=_narrowed_lr()
+    )
+    for record in result.trials:
+        assert set(record.hyperparams) == {"lr"}
+
+
+def test_no_space_means_the_default_space():
+    """Regression guard: every existing caller passes nothing."""
+    X, y = small_xy()
+    result = quick_tune("hybrid-mlp-cnn", X, y, seed=0, n_configs=4)
+    searched = {name for record in result.trials for name in record.hyperparams}
+    assert searched == {spec.name for spec in search_specs("hybrid-mlp-cnn")}
+
+
+def test_the_result_records_the_space_it_searched():
+    """NFR-2: the space is an input now, so it has to be reproducible."""
+    X, y = small_xy()
+    result = quick_tune(
+        "hybrid-mlp-cnn", X, y, seed=0, n_configs=4, specs=_narrowed_lr()
+    )
+    assert result.search_space == {"lr": {"low": 1e-4, "high": 3e-4}}
+    assert result.configs == 4
+
+
+def test_the_recorded_space_lists_choices_for_choice_parameters():
+    X, y = small_xy()
+    batch = {s.name: s for s in searchable_specs("hybrid-mlp-cnn")}["batch_size"]
+    result = quick_tune(
+        "hybrid-mlp-cnn", X, y, seed=0, n_configs=2,
+        specs=(narrow(batch, choices=(8, 16)),),
+    )
+    assert result.search_space == {"batch_size": {"choices": [8, 16]}}
 
 
 def test_epochs_are_never_searched():
-    """The ladder owns the epoch budget at every tier level."""
+    """The ladder owns the epoch budget, in the default space and the full one."""
     from autofork.core.tuning import search_specs
     for tier in ("hybrid-mlp-cnn",):
-        for extended in (False, True):
-            names = {s.name for s in search_specs(tier, extended=extended)}
+        for space in (search_specs(tier), searchable_specs(tier)):
+            names = {s.name for s in space}
             assert "epochs" not in names and "max_iter" not in names
 
 

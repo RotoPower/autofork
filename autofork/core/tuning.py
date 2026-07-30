@@ -69,23 +69,35 @@ def _require_iterative(tier: str) -> None:
         )
 
 
-def search_specs(tier: str, extended: bool = False) -> tuple[HyperparamSpec, ...]:
-    """The parameters this search may vary, in declaration order.
+def search_specs(tier: str) -> tuple[HyperparamSpec, ...]:
+    """The **default** space: the tier-1 parameters, in declaration order.
 
     Two exclusions. The epoch parameter belongs to the ladder, which sets it per
-    rung. And tier-2 parameters are held at their defaults unless the engineer
-    asks for an extended search: on a budget of ~15 configurations, of which the
-    first few are TPE's random startup, every extra dimension thins the guided
-    draws that remain. Tier-2 parameters stay settable by hand -- they are simply
-    not varied by the search.
+    rung. And tier-2 parameters start held at their defaults: on a budget of ~15
+    configurations, of which the first few are TPE's random startup, every extra
+    dimension thins the guided draws that remain.
+
+    This is only the default. The engineer ticks whichever parameters they want
+    searched in the model panel, and `hyperparams.searchable_specs` is the full
+    list that panel renders.
     """
     _require_iterative(tier)
     epoch_key = TIER_ROLES[tier]["epochs"]
-    max_tier = 2 if extended else 1
     return tuple(
         spec for spec in HYPERPARAM_SCHEMA[tier]
-        if spec.name != epoch_key and spec.tier <= max_tier
+        if spec.name != epoch_key and spec.tier <= 1
     )
+
+
+def space_to_dict(specs: tuple[HyperparamSpec, ...]) -> dict:
+    """JSON-ready description of a search space, for run_meta.json."""
+    described: dict = {}
+    for spec in specs:
+        if spec.kind == "choice":
+            described[spec.name] = {"choices": list(spec.choices)}
+        else:
+            described[spec.name] = {"low": spec.low, "high": spec.high}
+    return described
 
 
 def budget_applies(tier: str, n_train: int) -> bool:
@@ -191,6 +203,10 @@ class TuningResult:
     trials: tuple[TrialRecord, ...]
     epoch_units: int    # epochs actually run, for reporting against the estimate
     cancelled: bool
+    # What it was allowed to vary. An NFR-2 input once the engineer defines it:
+    # the same envelope, target and seed no longer pin the result on their own.
+    search_space: dict
+    configs: int        # the screening budget it was given
 
 
 def quick_tune(
@@ -201,7 +217,7 @@ def quick_tune(
     n_configs: int = TUNE_CONFIGS,
     on_trial=None,
     should_stop=None,
-    extended: bool = False,
+    specs: tuple[HyperparamSpec, ...] | None = None,
     n_train: int | None = None,
 ) -> TuningResult:
     """Successive halving over `n_configs` TPE-sampled configurations.
@@ -223,7 +239,10 @@ def quick_tune(
         raise ValueError("n_configs must be at least 1")
 
     study = make_study(seed)
-    specs = search_specs(tier, extended)
+    # A caller-supplied space is already narrowed and validated by `narrow`;
+    # None means the tier's default. Either way these are plain HyperparamSpec
+    # objects, which is why suggest_config below needs no change at all.
+    specs = search_specs(tier) if specs is None else specs
     rungs = ladder(n_configs)
     # A preference, not a mandate: only prune over-parameterised configurations
     # when the tier has at least one that fits, else the filter would starve the
@@ -319,6 +338,8 @@ def quick_tune(
         trials=tuple(trials),
         epoch_units=epoch_units,
         cancelled=cancelled,
+        search_space=space_to_dict(specs),
+        configs=n_configs,
     )
 
 
