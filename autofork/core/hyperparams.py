@@ -8,7 +8,7 @@ of raising somewhere inside the worker thread.
 from __future__ import annotations
 
 import numbers
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Literal
 
 PCR_TIER = "pcr"
@@ -184,6 +184,69 @@ def is_iterative(tier: str) -> bool:
 def progress_unit(tier: str) -> str:
     """The word for one reported step — the chart's x-axis and the verdict line."""
     return "epoch" if is_iterative(tier) else "component"
+
+
+def narrow(
+    spec: HyperparamSpec, low=None, high=None, choices=None
+) -> HyperparamSpec:
+    """A sub-range of `spec`, for a search the engineer has bounded themselves.
+
+    The schema stays the hard guard: a search may only narrow it. `quick_tune`
+    ends by passing its winner through `validate_hyperparams`, so a wider search
+    could propose a configuration that then fails validation — and the bounds
+    encode findings, not guesses (`lr` is capped at 1e-2 because Adam went
+    unstable above it).
+
+    `replace` rather than mutation because HyperparamSpec is frozen and the
+    schema instances are module-level singletons shared by every caller.
+
+    Fields are suffixed (`lr_low`, `lr_high`, `batch_size_choices`) because a
+    range row owns two editors and NFR-4 must name the offending one.
+    """
+    if choices is not None:
+        if not choices:
+            raise HyperparamError(
+                f"{spec.name}_choices", f"{spec.label}: choose at least one value"
+            )
+        if any(value not in spec.choices for value in choices):
+            allowed = ", ".join(str(choice) for choice in spec.choices)
+            raise HyperparamError(
+                f"{spec.name}_choices",
+                f"{spec.label} must be chosen from: {allowed}",
+            )
+        return replace(spec, choices=tuple(choices))
+
+    new_low = spec.low if low is None else low
+    new_high = spec.high if high is None else high
+    if spec.low is not None and new_low < spec.low:
+        raise HyperparamError(
+            f"{spec.name}_low", f"{spec.label} low must be at least {spec.low}"
+        )
+    if spec.high is not None and new_high > spec.high:
+        raise HyperparamError(
+            f"{spec.name}_high", f"{spec.label} high must be at most {spec.high}"
+        )
+    if new_low > new_high:
+        raise HyperparamError(
+            f"{spec.name}_low", f"{spec.label} low must not exceed its high"
+        )
+    return replace(spec, low=new_low, high=new_high)
+
+
+def searchable_specs(tier: str) -> tuple[HyperparamSpec, ...]:
+    """Every parameter the panel may offer to search, in declaration order.
+
+    The epoch parameter is excluded: the successive-halving ladder sets it per
+    rung (25/50/100), so it is not the engineer's to vary. `spec.tier` is not
+    filtered here — it only decides whether a checkbox starts ticked.
+    """
+    if not is_iterative(tier):
+        raise ValueError(
+            f"{tier!r} is closed-form: it sweeps its own settings on every fit, "
+            "so there is nothing for a search to vary"
+        )
+    epoch_key = TIER_ROLES[tier]["epochs"]
+    return tuple(spec for spec in specs_for(tier) if spec.name != epoch_key)
 
 
 # Verdict -> adjustment. Values are (role, multiplier, label).

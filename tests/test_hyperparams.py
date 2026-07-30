@@ -6,11 +6,17 @@ from autofork.core.hyperparams import (
     HyperparamError,
     Suggestion,
     defaults_for,
+    narrow,
+    searchable_specs,
     specs_for,
     suggest_next,
     validate_hyperparams,
 )
 from autofork.core.training import ConvergenceVerdict
+
+
+def _spec(name: str, tier: str = "hybrid-mlp-cnn"):
+    return {spec.name: spec for spec in specs_for(tier)}[name]
 
 
 def test_schema_covers_exactly_the_registered_tiers():
@@ -232,3 +238,72 @@ def test_batch_size_floor_suits_a_small_grid():
 def test_weight_decay_can_reach_exact_zero():
     """Without this the search can never conclude that no L2 is needed."""
     assert validate_hyperparams("hybrid-mlp-cnn", {"weight_decay": 0.0})["weight_decay"] == 0.0
+
+
+def test_narrow_returns_a_spec_with_the_new_bounds():
+    tightened = narrow(_spec("lr"), low=1e-4, high=1e-3)
+    assert tightened.low == 1e-4
+    assert tightened.high == 1e-3
+    assert tightened.name == "lr"
+    assert tightened.kind == "log_float"
+
+
+def test_narrow_leaves_the_original_untouched():
+    """HyperparamSpec is frozen and shared from the module-level schema."""
+    original = _spec("lr")
+    narrow(original, low=1e-4, high=1e-3)
+    assert original.high == 1e-2
+
+
+def test_narrow_rejects_a_range_wider_than_the_schema():
+    with pytest.raises(HyperparamError) as excinfo:
+        narrow(_spec("lr"), low=1e-4, high=0.5)
+    assert excinfo.value.field == "lr_high"
+
+
+def test_narrow_rejects_a_low_below_the_schema():
+    with pytest.raises(HyperparamError) as excinfo:
+        narrow(_spec("lr"), low=1e-9, high=1e-3)
+    assert excinfo.value.field == "lr_low"
+
+
+def test_narrow_rejects_an_inverted_range():
+    with pytest.raises(HyperparamError) as excinfo:
+        narrow(_spec("lr"), low=1e-3, high=1e-4)
+    assert excinfo.value.field == "lr_low"
+
+
+def test_narrow_accepts_a_subset_of_choices():
+    tightened = narrow(_spec("batch_size"), choices=(8, 16))
+    assert tightened.choices == (8, 16)
+
+
+def test_narrow_rejects_an_empty_choice_set():
+    with pytest.raises(HyperparamError) as excinfo:
+        narrow(_spec("batch_size"), choices=())
+    assert excinfo.value.field == "batch_size_choices"
+
+
+def test_narrow_rejects_choices_outside_the_schema():
+    with pytest.raises(HyperparamError) as excinfo:
+        narrow(_spec("batch_size"), choices=(8, 4096))
+    assert excinfo.value.field == "batch_size_choices"
+
+
+def test_searchable_specs_exclude_the_epoch_parameter():
+    """The ladder sets epochs per rung, so it is never the engineer's to search."""
+    names = [spec.name for spec in searchable_specs("hybrid-mlp-cnn")]
+    assert "epochs" not in names
+    assert names == ["lr", "batch_size", "weight_decay"]
+
+
+def test_searchable_specs_include_tier_two():
+    """The panel renders every searchable parameter; spec.tier only decides
+    whether its checkbox starts ticked."""
+    names = [spec.name for spec in searchable_specs("hybrid-mlp-cnn")]
+    assert "weight_decay" in names
+
+
+def test_searchable_specs_reject_a_closed_form_tier():
+    with pytest.raises(ValueError):
+        searchable_specs("pcr")
