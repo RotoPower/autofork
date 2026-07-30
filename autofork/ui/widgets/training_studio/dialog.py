@@ -343,8 +343,15 @@ class TrainingStudioDialog(QDialog):
         self._attempt_count += 1
         self._last_outcome = outcome
 
+        # The space belongs to the search that proposed this configuration, so
+        # it is recorded only on the attempt that actually used it.
+        tuned = self._next_source == "tuned" and self._last_tuning is not None
         record = AttemptRecord.from_outcome(
-            self._attempt_count, outcome, source=self._next_source
+            self._attempt_count,
+            outcome,
+            source=self._next_source,
+            search_space=self._last_tuning.search_space if tuned else None,
+            configs=self._last_tuning.configs if tuned else None,
         )
         self._last_record = record
         self._next_source = "manual"

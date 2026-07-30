@@ -293,3 +293,22 @@ def test_a_rising_sweep_tail_is_not_called_divergence():
         sweep_history([10.0, 2.0, 3.0, 9.0]), chosen_k=2, n_max=10
     )
     assert verdict.state == "converged"
+
+
+def test_an_attempt_records_the_space_that_produced_it():
+    """NFR-2: once the engineer defines the space it is one of the inputs, so a
+    tuned run is not reproducible without it."""
+    record = AttemptRecord.from_outcome(
+        1, make_outcome(), source="tuned",
+        search_space={"lr": {"low": 1e-4, "high": 1e-3}}, configs=15,
+    )
+    data = record.to_dict()
+    assert data["search_space"] == {"lr": {"low": 1e-4, "high": 1e-3}}
+    assert data["configs"] == 15
+
+
+def test_a_manual_attempt_records_no_space():
+    """Only a search has a space; a hand-entered run must not invent one."""
+    data = AttemptRecord.from_outcome(1, make_outcome()).to_dict()
+    assert data["search_space"] is None
+    assert data["configs"] is None

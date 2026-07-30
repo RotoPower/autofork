@@ -354,3 +354,17 @@ def test_a_closed_toggle_searches_the_tier_default(studio):
     assert studio.model_panel.search_space() is None
     tune_once(studio)
     assert set(studio.last_tuning_result.search_space) == {"lr", "batch_size"}
+
+
+def test_a_tuned_attempt_records_the_space_it_came_from(studio):
+    studio.model_panel.set_tuning(True)
+    tune_once(studio)
+    train_once(studio)
+    assert studio.last_attempt_record.search_space
+    assert studio.last_attempt_record.configs == 5
+
+
+def test_a_manual_attempt_records_no_space(studio):
+    train_once(studio)
+    assert studio.last_attempt_record.search_space is None
+    assert studio.last_attempt_record.configs is None

@@ -223,10 +223,20 @@ class AttemptRecord:
     duration_s: float
     source: str = "manual"
     chosen: bool = False
+    # Only a tuned attempt carries these. NFR-2 holds that the same envelope,
+    # target and seed reproduce the model; once the engineer defines the search
+    # space, the space is one of those inputs.
+    search_space: dict | None = None
+    configs: int | None = None
 
     @classmethod
     def from_outcome(
-        cls, n: int, outcome: TrainingOutcome, source: str = "manual"
+        cls,
+        n: int,
+        outcome: TrainingOutcome,
+        source: str = "manual",
+        search_space: dict | None = None,
+        configs: int | None = None,
     ) -> "AttemptRecord":
         return cls(
             n=n,
@@ -237,6 +247,8 @@ class AttemptRecord:
             epochs_run=outcome.epochs_run,
             duration_s=outcome.duration_s,
             source=source,
+            search_space=search_space,
+            configs=configs,
         )
 
     def to_dict(self) -> dict:
@@ -259,4 +271,6 @@ class AttemptRecord:
             "duration_s": round(self.duration_s, 3),
             "source": self.source,
             "chosen": self.chosen,
+            "search_space": self.search_space,
+            "configs": self.configs,
         }
