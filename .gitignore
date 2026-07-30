@@ -225,6 +225,7 @@ __marimo__/
 .codex/
 .gemini/
 .opencode/
+.superpowers/
 
 # Node
 node_modules/
