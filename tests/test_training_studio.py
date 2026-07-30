@@ -26,8 +26,8 @@ def attempt(n):
     """One history row, four hyperparameter lines tall."""
     return AttemptRecord(
         n=n,
-        tier="sklearn-placeholder",
-        hyperparams=defaults_for("sklearn-placeholder"),
+        tier="pcr",
+        hyperparams=defaults_for("pcr"),
         metrics={"r2_test": 0.9},
         verdict=ConvergenceVerdict("converged", 63, True, "reason"),
         epochs_run=63,

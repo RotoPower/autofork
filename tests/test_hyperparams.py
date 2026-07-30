@@ -32,13 +32,6 @@ def test_hybrid_defaults_match_the_spec():
     assert values["weight_decay"] == 1e-5
 
 
-def test_sklearn_defaults_match_the_spec():
-    values = defaults_for("sklearn-placeholder")
-    assert values["hidden_layer_sizes"] == (64, 32)
-    assert values["learning_rate_init"] == 0.001
-    assert values["max_iter"] == 1000
-
-
 def test_defaults_for_unknown_tier_raises():
     with pytest.raises(ValueError):
         defaults_for("nope")
@@ -78,10 +71,8 @@ def test_validate_coerces_int_and_normalises_list_choices():
     """run_meta.json round-trips tuples as lists, so both must be accepted."""
     values = validate_hyperparams("hybrid-mlp-cnn", {"epochs": 120.0})
     assert values["epochs"] == 120 and isinstance(values["epochs"], int)
-    values = validate_hyperparams(
-        "sklearn-placeholder", {"hidden_layer_sizes": [64, 32]}
-    )
-    assert values["hidden_layer_sizes"] == (64, 32)
+    values = validate_hyperparams("hybrid-mlp-cnn", {"batch_size": 32})
+    assert values["batch_size"] == 32
 
 
 def test_every_default_passes_its_own_validation():
@@ -137,16 +128,6 @@ def test_converged_below_the_baseline_suggests_nothing():
     assert suggest_next(
         verdict("converged", beats_baseline=False), "hybrid-mlp-cnn", current
     ) is None
-
-
-def test_sklearn_tier_uses_its_own_hyperparameter_names():
-    current = defaults_for("sklearn-placeholder")
-    suggestion = suggest_next(
-        verdict("still_improving"), "sklearn-placeholder", current
-    )
-    assert suggestion.values["max_iter"] == 2000
-    suggestion = suggest_next(verdict("plateau"), "sklearn-placeholder", current)
-    assert suggestion.values["learning_rate_init"] == pytest.approx(1e-3 / 3)
 
 
 def test_suggested_values_always_pass_validation():
@@ -222,8 +203,6 @@ def test_a_closed_form_tier_gets_no_retry_suggestion():
 
 def test_param_counts_are_exact():
     from autofork.core.hyperparams import n_params
-    assert n_params("sklearn-placeholder", {"hidden_layer_sizes": (32, 16)}) == 914
-    assert n_params("sklearn-placeholder", {"hidden_layer_sizes": (64, 32)}) == 2850
     assert n_params("hybrid-mlp-cnn", {"lr": 1e-3}) == 7178
 
 

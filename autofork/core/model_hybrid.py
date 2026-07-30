@@ -1,7 +1,7 @@
 """PRD M6 — Hybrid MLP+CNN (PyTorch) regressor. Implements the Regressor seam.
 
 CNN branch over SG1..10 reshaped to a small 2D grid + an MLP branch → a shared
-regression head → (angle, load). Coexists with SklearnPlaceholder; F3 code is
+regression head → (angle, load). Coexists with PCRRegressor; F3 code is
 untouched by the swap (ML-1). While strain is stubbed the metrics are PLACEHOLDER.
 """
 from __future__ import annotations

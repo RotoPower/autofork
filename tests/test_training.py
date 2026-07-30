@@ -66,7 +66,8 @@ def test_hitting_the_limit_while_flat_is_plateau():
 
 
 def test_limit_is_compared_on_epoch_number_not_history_length():
-    """The sklearn tier reports once per 5-epoch chunk (spec section 3)."""
+    """A tier may report once per chunk of epochs, so the history is shorter
+    than the epoch count it covers (spec section 3)."""
     losses = [1.0 - 0.09 * i for i in range(10)]
     verdict = assess_convergence(history(losses, start=5, step=5), max_epochs=50)
     assert verdict.stopped_epoch == 50
@@ -213,10 +214,10 @@ def test_attempt_record_carries_the_model_nowhere():
 def test_attempt_record_normalises_tuple_hyperparameters():
     """json.dumps turns tuples into lists; keep to_dict the only conversion point."""
     outcome = make_outcome(
-        tier="sklearn-placeholder", hyperparams={"hidden_layer_sizes": (64, 32)}
+        tier="hybrid-mlp-cnn", hyperparams={"layer_shape": (64, 32)}
     )
     data = AttemptRecord.from_outcome(1, outcome).to_dict()
-    assert data["hyperparams"]["hidden_layer_sizes"] == [64, 32]
+    assert data["hyperparams"]["layer_shape"] == [64, 32]
 
 
 def test_source_can_be_marked_as_tuned():

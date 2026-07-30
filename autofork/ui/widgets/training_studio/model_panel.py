@@ -32,7 +32,6 @@ from autofork.ui.theme import COLORS
 
 TIER_LABELS = {
     "pcr": "PCR (Principal Component Regression)",
-    "sklearn-placeholder": "Placeholder (sklearn)",
     "hybrid-mlp-cnn": "Hybrid MLP+CNN (PyTorch)",
 }
 

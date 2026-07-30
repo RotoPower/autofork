@@ -160,13 +160,6 @@ def test_a_closed_form_tier_cannot_be_searched():
         quick_tune("pcr", X, y, seed=42, n_configs=2)
 
 
-def test_tuple_choices_survive_the_round_trip_through_optuna():
-    """Optuna categoricals must be JSON primitives, so tuple choices are
-    suggested by index and mapped back."""
-    for config in draw_many("sklearn-placeholder", 1, 6):
-        assert config["hidden_layer_sizes"] in ((32, 16), (64, 32), (128, 64))
-
-
 def test_the_estimate_scales_with_the_measured_rate():
     """700 epoch-units at 20 ms each is the spec's '12 configs, about 14 s'."""
     assert estimate_seconds(0.02, 12) == pytest.approx(14.0)
@@ -257,15 +250,6 @@ def test_the_winning_score_is_the_best_score_seen():
     assert result.score == min(trial.score for trial in result.trials)
 
 
-def test_the_sklearn_tier_tunes_too():
-    X, y = small_xy()
-    result = quick_tune("sklearn-placeholder", X, y, seed=42, n_configs=2)
-    assert set(result.hyperparams) == {
-        "hidden_layer_sizes", "learning_rate_init", "alpha", "max_iter"
-    }
-    assert result.hyperparams["max_iter"] == 1000
-
-
 def test_a_config_count_below_one_is_rejected():
     X, y = small_xy()
     with pytest.raises(ValueError):
@@ -316,7 +300,7 @@ def test_extended_search_adds_tier_two():
 def test_epochs_are_never_searched():
     """The ladder owns the epoch budget at every tier level."""
     from autofork.core.tuning import search_specs
-    for tier in ("hybrid-mlp-cnn", "sklearn-placeholder"):
+    for tier in ("hybrid-mlp-cnn",):
         for extended in (False, True):
             names = {s.name for s in search_specs(tier, extended=extended)}
             assert "epochs" not in names and "max_iter" not in names
@@ -332,8 +316,9 @@ def test_budget_scales_with_matrix_rows():
 
 
 def test_budget_filter_is_skipped_when_nothing_fits():
-    """On the default 78-row envelope the ceiling is 620 and the cheapest config
-    anywhere is 914. A hard filter would leave the tuner nothing to run."""
+    """A hard filter would leave the tuner nothing to run. HybridMLPCNN is a
+    fixed 7,178-parameter architecture, so on any realistic grid nothing fits
+    the ceiling and the model panel's advisory carries the message instead."""
     from autofork.core.tuning import budget_applies
-    assert budget_applies("sklearn-placeholder", n_train=62) is False
-    assert budget_applies("sklearn-placeholder", n_train=149) is True
+    assert budget_applies("hybrid-mlp-cnn", n_train=717) is False
+    assert budget_applies("hybrid-mlp-cnn", n_train=718) is True
