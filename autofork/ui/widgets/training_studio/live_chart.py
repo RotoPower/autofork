@@ -22,6 +22,9 @@ class LiveLossChart(QWidget):
         self._train: list[float] = []
         self._val: list[float] = []
         self._last_draw = 0.0
+        # Renamed per tier: an epoch loop reports epochs, a closed-form sweep
+        # reports components. Both arrive through the same EpochUpdate.
+        self._unit = "epoch"
 
         self._figure = Figure(figsize=(5, 2.6), tight_layout=True)
         self._axes = self._figure.add_subplot(111)
@@ -42,11 +45,20 @@ class LiveLossChart(QWidget):
     def point_count(self) -> int:
         return len(self._epochs)
 
+    @property
+    def progress_unit(self) -> str:
+        return self._unit
+
+    def set_progress_unit(self, word: str) -> None:
+        """Name one reported step — "epoch" for an epoch loop, "component" for
+        a closed-form sweep. Affects the axis label and the waiting message."""
+        self._unit = word
+
     def start_attempt(self, n: int) -> None:
         self._epochs, self._train, self._val = [], [], []
         self._attempt = n
         self._last_draw = 0.0
-        self._render_empty(f"Attempt {n} — waiting for the first epoch…")
+        self._render_empty(f"Attempt {n} — waiting for the first {self._unit}…")
 
     def append(self, update) -> None:
         self._epochs.append(update.epoch)
@@ -84,7 +96,7 @@ class LiveLossChart(QWidget):
         self._axes.set_axis_on()
         self._axes.plot(self._epochs, self._train, label="train", linewidth=1.4)
         self._axes.plot(self._epochs, self._val, label="validation", linewidth=1.4)
-        self._axes.set_xlabel("epoch", fontsize=8)
+        self._axes.set_xlabel(self._unit, fontsize=8)
         self._axes.set_ylabel("loss", fontsize=8)
         self._axes.tick_params(labelsize=8)
         # A log scale keeps the interesting tail readable, but only when every

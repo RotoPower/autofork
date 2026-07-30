@@ -45,7 +45,7 @@ def test_set_model_enables_prediction():
     worker.predicted.connect(predictions.append)
 
     worker.generate_matrix(env, target, 42)
-    model = make_regressor("sklearn-placeholder", seed=42, max_iter=200)
+    model = make_regressor("pcr", seed=42, n_components=3)
     X_train, _, y_train, _ = split_matrix(worker.matrix, seed=42)
     model.fit(X_train, y_train)
     worker.set_model(model)

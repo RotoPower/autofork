@@ -77,7 +77,7 @@ class VerdictBanner(QWidget):
     def tune_visible(self) -> bool:
         return not self.btn_tune.isHidden()
 
-    def set_verdict(self, verdict, suggestion) -> None:
+    def set_verdict(self, verdict, suggestion, unit: str = "epoch") -> None:
         self._suggestion = suggestion
         if not verdict.beats_baseline:
             self.headline.setText(NO_SIGNAL_HEADLINE)
@@ -91,7 +91,7 @@ class VerdictBanner(QWidget):
 
         self.headline.setText(verdict.reason)
         self.detail.setText(
-            f"{verdict.state.replace('_', ' ')} · stopped at epoch "
+            f"{verdict.state.replace('_', ' ')} · stopped at {unit} "
             f"{verdict.stopped_epoch} · beats the mean baseline"
         )
         tone = COLORS.get(

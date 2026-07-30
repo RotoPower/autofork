@@ -94,6 +94,41 @@ def assess_convergence(
     return verdict("plateau", "Stopped improving before converging.")
 
 
+def assess_component_sweep(
+    history: Sequence[EpochUpdate],
+    chosen_k: int,
+    n_max: int,
+    beats_baseline: bool = True,
+    clamped_from: int | None = None,
+) -> ConvergenceVerdict:
+    """Judge a finished component sweep. Pure — fits nothing.
+
+    The state is always "converged", which is what makes `suggest_next` return
+    None: the sweep already tried every setting of the one knob PCR has, so no
+    retry advice exists. `assess_convergence` cannot serve here for two
+    reasons — its divergence rule reads a curve rising past its optimum as a
+    step size too large, and its plateau state routes to a learning rate this
+    tier does not have.
+    """
+    if not history:
+        raise ValueError("history is empty")
+
+    if clamped_from is not None:
+        reason = (
+            f"Pinned to {clamped_from} components, capped at {chosen_k} by the "
+            "training rows."
+        )
+    elif chosen_k >= n_max:
+        reason = (
+            f"Best at all {n_max} components — PCA compression is not helping "
+            "here."
+        )
+    else:
+        reason = f"Best fit at {chosen_k} of {n_max} components."
+
+    return ConvergenceVerdict("converged", chosen_k, beats_baseline, reason)
+
+
 def split_validation(
     n: int, seed: int, fraction: float = VALIDATION_FRACTION
 ) -> tuple[np.ndarray, np.ndarray]:

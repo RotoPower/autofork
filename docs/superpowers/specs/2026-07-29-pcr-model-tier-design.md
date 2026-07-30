@@ -56,8 +56,18 @@ better than k=2. The ceiling is the linear head, not the component selection, so
 PLS would not recover it. Anything better needs a nonlinear model; the hybrid
 tier remains available for that.
 
-The document's predictions otherwise hold exactly: k=1 underfits and cannot
-separate load from angle, and the optimum sits in the 2–4 range.
+The document's underfitting prediction holds exactly: k=1 cannot separate load
+from angle. Its "expect the optimum at 2–4" does not survive contact with this
+data, and the implementation must not assume it. The test-set optimum *plateau*
+begins at k=2, but it is a plateau, not a peak — r² angle moves only from +0.696
+to +0.683 across k=2..10. Cross-validated, the spread between the best and worst
+of k=2..10 is 4–12%, so **which** k wins moves with the fold shuffle: measured
+winners span k=3..8 across seeds, on both the full grid and the training split.
+k=1 costs 3.0–3.7× the best loss at every seed.
+
+Two consequences, both load-bearing. Selection quality barely matters here — any
+k ≥ 2 lands within a percent or two of the best achievable angle error. And no
+test may pin a particular k; the assertable property is that k=1 is rejected.
 
 ## Decisions
 
@@ -292,6 +302,7 @@ New coverage:
 | Sweep length | `auto` on a 60-row train set emits exactly 10 points, `epoch` running 1..10 |
 | Ceiling | 6 training rows emit 5 points, not 10 |
 | Selection | The chosen k is the argmin of `val_loss`, ties to the smaller k |
+| Underfitting | k=1 is never chosen on the default grid, at any seed, and costs ≥ 2× the best loss — the one assertable fact about which k wins |
 | Stop | `on_epoch` returning `False` at k=3 leaves a fitted model at the best k ≤ 3 |
 | Pinned | `n_components=4` emits one point; `n_components=10` on 7 training rows clamps to 6 and reports it |
 | Folds | Fold assignment groups whole angle levels; no level spans two folds |

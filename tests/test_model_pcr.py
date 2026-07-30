@@ -1,0 +1,209 @@
+"""PCR tier — the component sweep replaces the epoch loop."""
+import numpy as np
+
+from autofork.core.envelope import Envelope
+from autofork.core.matrix import build_matrix
+from autofork.core.model_pcr import (
+    AUTO,
+    PCR_TIER,
+    PCRRegressor,
+    angle_folds,
+    component_ceiling,
+)
+from autofork.core.training import EpochUpdate
+
+
+def grid_xy(seed: int = 42):
+    """The default envelope -- 13 angle levels x 6 load levels = 78 rows."""
+    df = build_matrix(Envelope(30, 150, 10, 0, 100, 20), [100.0] * 10, seed=seed)
+    X = df[[f"SG{k}" for k in range(1, 11)]].to_numpy(dtype=float)
+    y = df[["angle", "load"]].to_numpy(dtype=float)
+    return X, y
+
+
+def tiny_xy(n_rows: int, n_levels: int = 3, seed: int = 0):
+    """A small matrix with a controlled row count and angle-level count."""
+    rng = np.random.default_rng(seed)
+    X = rng.uniform(0, 100, size=(n_rows, 10))
+    angle = np.array([float(30 + 10 * (i % n_levels)) for i in range(n_rows)])
+    load = X[:, 1] * 0.8 + 5
+    return X, np.column_stack([angle, load])
+
+
+def test_component_ceiling_is_bounded_by_rows_and_features():
+    assert component_ceiling(60) == 10   # feature count binds
+    assert component_ceiling(11) == 10
+    assert component_ceiling(10) == 9    # sample count binds
+    assert component_ceiling(6) == 5
+    assert component_ceiling(1) == 1     # never returns 0
+
+
+def test_angle_folds_never_split_a_level():
+    _, y = grid_xy()
+    for held in angle_folds(y, seed=0):
+        held_levels = set(y[held][:, 0])
+        train_levels = set(y[~held][:, 0])
+        assert held_levels & train_levels == set()
+
+
+def test_angle_folds_are_seeded_and_cover_every_row():
+    _, y = grid_xy()
+    a = angle_folds(y, seed=3)
+    b = angle_folds(y, seed=3)
+    assert [mask.tolist() for mask in a] == [mask.tolist() for mask in b]
+    assert np.sum(a, axis=0).tolist() == [1] * len(y)
+
+
+def test_angle_folds_degenerate_below_two_levels():
+    _, y = tiny_xy(8, n_levels=1)
+    assert angle_folds(y, seed=0) == []
+
+
+def test_auto_sweeps_every_candidate_component():
+    X, y = grid_xy()
+    seen: list[EpochUpdate] = []
+    model = PCRRegressor(seed=42)
+    model.fit(X, y, on_epoch=lambda u: (seen.append(u), True)[1])
+    assert [u.epoch for u in seen] == list(range(1, 11))
+    assert all(isinstance(u, EpochUpdate) for u in seen)
+    assert all(u.val_loss is not None for u in seen)
+    assert all(u.lr == 0.0 for u in seen)
+
+
+def test_the_sweep_stops_at_the_row_ceiling():
+    X, y = tiny_xy(6, n_levels=3)
+    seen: list[EpochUpdate] = []
+    PCRRegressor(seed=0).fit(X, y, on_epoch=lambda u: (seen.append(u), True)[1])
+    assert [u.epoch for u in seen] == [1, 2, 3, 4, 5]
+
+
+def test_the_chosen_k_is_the_argmin_of_validation_loss():
+    X, y = grid_xy()
+    seen: list[EpochUpdate] = []
+    model = PCRRegressor(seed=42)
+    model.fit(X, y, on_epoch=lambda u: (seen.append(u), True)[1])
+    best = min(seen, key=lambda u: u.val_loss)
+    assert model.n_components_ == best.epoch
+    assert model.n_max_ == 10
+    assert model.clamped_ is False
+
+
+def test_a_single_component_is_never_chosen_on_the_default_grid():
+    """One component cannot separate load from angle -- the reference document's
+    underfitting case, and the only clear step in this curve.
+
+    Nothing tighter is assertable. Past k=2 the cross-validated surface is flat
+    (4-12% between the best and worst of k=2..10), so which k wins moves with the
+    fold draw: measured winners span k=3..8 across seeds, on both the full 78-row
+    grid and the 60-row training split the app actually fits. k=1, by contrast,
+    costs 3.0-3.7x the best loss at every seed. A test pinning a particular k
+    would be asserting the fold shuffle, not the model.
+    """
+    X, y = grid_xy()
+    for seed in (0, 1, 5, 7, 42):
+        seen: list[EpochUpdate] = []
+        model = PCRRegressor(seed=seed)
+        model.fit(X, y, on_epoch=lambda u: (seen.append(u), True)[1])
+        assert model.n_components_ >= 2
+        losses = [update.val_loss for update in seen]
+        assert losses[0] >= 2.0 * min(losses)
+
+
+def test_a_tie_keeps_the_smaller_k():
+    """Ten identical channels make every k past the first equivalent, so the
+    sweep must not creep upward on a numerically equal score."""
+    rng = np.random.default_rng(0)
+    column = rng.uniform(0, 100, size=(40, 1))
+    X = np.repeat(column, 10, axis=1)
+    angle = np.array([float(30 + 10 * (i % 4)) for i in range(40)])
+    y = np.column_stack([angle, column[:, 0] * 0.8 + 5])
+    model = PCRRegressor(seed=0)
+    model.fit(X, y)
+    assert model.n_components_ == 1
+
+
+def test_stopping_mid_sweep_keeps_the_best_so_far():
+    X, y = grid_xy()
+    seen: list[EpochUpdate] = []
+
+    def stop_after_three(update):
+        seen.append(update)
+        return len(seen) < 3
+
+    model = PCRRegressor(seed=42)
+    model.fit(X, y, on_epoch=stop_after_three)
+    assert len(seen) == 3
+    assert model.n_components_ <= 3
+    assert model.predict(X[:5]).shape == (5, 2)
+
+
+def test_a_pinned_component_count_emits_one_point():
+    X, y = grid_xy()
+    seen: list[EpochUpdate] = []
+    model = PCRRegressor(seed=42, n_components=4)
+    model.fit(X, y, on_epoch=lambda u: (seen.append(u), True)[1])
+    assert [u.epoch for u in seen] == [4]
+    assert model.n_components_ == 4
+    assert model.clamped_ is False
+
+
+def test_a_pinned_count_above_the_ceiling_is_clamped_and_flagged():
+    X, y = tiny_xy(7, n_levels=3)
+    model = PCRRegressor(seed=0, n_components=10)
+    model.fit(X, y)
+    assert model.n_max_ == 6
+    assert model.n_components_ == 6
+    assert model.clamped_ is True
+
+
+def test_too_few_rows_to_cross_validate_falls_back_to_training_loss():
+    X, y = tiny_xy(5, n_levels=2)
+    seen: list[EpochUpdate] = []
+    PCRRegressor(seed=0).fit(X, y, on_epoch=lambda u: (seen.append(u), True)[1])
+    assert seen
+    assert all(u.val_loss is None for u in seen)
+
+
+def test_predict_returns_two_columns():
+    X, y = grid_xy()
+    model = PCRRegressor(seed=42)
+    model.fit(X, y)
+    assert model.predict(X).shape == (len(X), 2)
+    assert model.predict(X[:1]).shape == (1, 2)
+
+
+def test_fit_without_a_callback_still_works():
+    X, y = grid_xy()
+    model = PCRRegressor(seed=42)
+    model.fit(X, y)
+    assert model.n_components_ is not None
+
+
+def test_fit_is_reproducible_under_the_same_seed():
+    """NFR-2."""
+    X, y = grid_xy()
+    a = PCRRegressor(seed=5); a.fit(X, y)
+    b = PCRRegressor(seed=5); b.fit(X, y)
+    np.testing.assert_allclose(a.predict(X[:5]), b.predict(X[:5]))
+
+
+def test_save_load_round_trip(tmp_path):
+    X, y = grid_xy()
+    model = PCRRegressor(seed=42)
+    model.fit(X, y)
+    model.save(tmp_path)
+    assert (tmp_path / "model.joblib").exists()
+    reloaded = PCRRegressor.load(tmp_path)
+    np.testing.assert_allclose(model.predict(X[:5]), reloaded.predict(X[:5]))
+    assert reloaded.n_components_ == model.n_components_
+
+
+def test_the_tier_constant():
+    assert PCR_TIER == "pcr"
+    assert PCRRegressor(seed=0).tier == "pcr"
+
+
+def test_unknown_keyword_hyperparameters_are_ignored():
+    """make_regressor forwards whatever the schema holds; extras must not raise."""
+    model = PCRRegressor(seed=1, epochs=5, lr=0.02)
+    assert model.n_components == AUTO

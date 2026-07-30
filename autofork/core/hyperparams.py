@@ -11,7 +11,7 @@ import numbers
 from dataclasses import dataclass
 from typing import Any, Literal
 
-SKLEARN_TIER = "sklearn-placeholder"
+PCR_TIER = "pcr"
 HYBRID_TIER = "hybrid-mlp-cnn"
 
 Kind = Literal["int", "float", "log_float", "choice"]
@@ -42,24 +42,12 @@ class HyperparamSpec:
 
 
 HYPERPARAM_SCHEMA: dict[str, tuple[HyperparamSpec, ...]] = {
-    SKLEARN_TIER: (
+    PCR_TIER: (
         HyperparamSpec(
-            "hidden_layer_sizes", "Hidden layers", "choice", (64, 32),
-            choices=((32, 16), (64, 32), (128, 64)),
-            help="Width of the two hidden layers.",
-        ),
-        HyperparamSpec(
-            "learning_rate_init", "Learning rate", "log_float", 1e-3,
-            low=1e-4, high=1e-1,
-            help="Adam's initial step size.",
-        ),
-        HyperparamSpec(
-            "alpha", "L2 penalty", "log_float", 1e-4, low=1e-5, high=1e-1,
-            help="Weight regularisation.", tier=2,
-        ),
-        HyperparamSpec(
-            "max_iter", "Max epochs", "int", 1000, low=200, high=2000,
-            help="Upper bound; early stopping usually fires first.",
+            "n_components", "Components", "choice", "auto",
+            choices=("auto", 1, 2, 3, 4, 5, 6, 7, 8, 9, 10),
+            help="Principal components retained. 'auto' sweeps 1..N and keeps "
+                 "the best; N is capped by the training rows.",
         ),
     ),
     HYBRID_TIER: (
@@ -103,26 +91,22 @@ _N_OUTPUTS = 2
 _hybrid_param_count: int | None = None
 
 
-def _dense_params(sizes: tuple[int, ...]) -> int:
-    """Trainable parameters of a fully-connected stack with biases."""
-    total = 0
-    for fan_in, fan_out in zip(sizes[:-1], sizes[1:]):
-        total += fan_in * fan_out + fan_out
-    return total
-
-
 def n_params(tier: str, hyperparams: dict) -> int:
     """Trainable parameter count for a configuration.
 
-    For the sklearn tier it varies with `hidden_layer_sizes`; for the hybrid
-    tier `_Net` is a fixed architecture, so the count is constant and the
-    hyperparameters are ignored. The hybrid number is read from `_Net` itself,
-    not hard-coded, so it cannot drift out of sync with the architecture.
+    For PCR it is the PCA loadings plus the regression coefficients and
+    intercepts, so it varies with `n_components`; for the hybrid tier `_Net` is
+    a fixed architecture, so the count is constant and the hyperparameters are
+    ignored. The hybrid number is read from `_Net` itself, not hard-coded, so it
+    cannot drift out of sync with the architecture.
     """
-    if tier == SKLEARN_TIER:
+    if tier == PCR_TIER:
         merged = validate_hyperparams(tier, hyperparams)
-        hidden = tuple(merged["hidden_layer_sizes"])
-        return _dense_params((_N_INPUTS, *hidden, _N_OUTPUTS))
+        components = merged["n_components"]
+        # "auto" is reported at the worst case the sweep can reach, so the
+        # advisory never understates the model it might end up fitting.
+        k = _N_INPUTS if components == "auto" else int(components)
+        return _N_INPUTS * k + k * _N_OUTPUTS + _N_OUTPUTS
 
     if tier == HYBRID_TIER:
         global _hybrid_param_count
@@ -182,9 +166,25 @@ def validate_hyperparams(tier: str, values: dict) -> dict:
 # Which hyperparameter plays which role per tier, so suggest_next() can adjust
 # "the learning rate" without knowing each tier's naming.
 TIER_ROLES: dict[str, dict[str, str]] = {
-    SKLEARN_TIER: {"lr": "learning_rate_init", "epochs": "max_iter"},
     HYBRID_TIER: {"lr": "lr", "epochs": "epochs"},
 }
+
+
+def is_iterative(tier: str) -> bool:
+    """True when the tier trains by epochs.
+
+    A closed-form tier declares no roles, and that absence is the marker — the
+    same table `suggest_next` reads to find "the learning rate" is what says
+    whether one exists. Unknown tiers raise, as everywhere else.
+    """
+    specs_for(tier)
+    return tier in TIER_ROLES
+
+
+def progress_unit(tier: str) -> str:
+    """The word for one reported step — the chart's x-axis and the verdict line."""
+    return "epoch" if is_iterative(tier) else "component"
+
 
 # Verdict -> adjustment. Values are (role, multiplier, label).
 _ADJUSTMENTS: dict[str, tuple[str, float, str]] = {
@@ -209,6 +209,11 @@ def suggest_next(verdict, tier: str, hyperparams: dict) -> Suggestion | None:
     engineer should accept it, or it did not and no hyperparameter will help —
     that is a data problem, and the banner says so.
     """
+    if not is_iterative(tier):
+        # Nothing to adjust: a closed-form tier has no learning rate and no
+        # epoch count, and its own fit already swept what it does have.
+        return None
+
     adjustment = _ADJUSTMENTS.get(verdict.state)
     if adjustment is None:
         return None

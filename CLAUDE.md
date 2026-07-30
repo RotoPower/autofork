@@ -21,9 +21,10 @@ deferred (no CAD asset). See `docs/superpowers/specs/2026-07-25-3d-matrix-cloud-
 
 Training core (2026-07-26): `generate_strain()` is now a synthetic strain rosette
 (angle and load both drive the readings), so the matrix carries learnable signal —
-measured R² test moved from −0.75 to +0.95. Both tiers report per-epoch progress
-through an `on_epoch` callback and share one validation split, patience, and
-convergence verdict (`core/training.py`); hyperparameters are declared per tier in
+measured R² test moved from −0.75 to +0.95. Every tier reports progress through
+an `on_epoch` callback; the *iterative* ones additionally share one validation
+split, patience, and convergence verdict (`core/training.py` — the closed-form
+PCR tier shares none of those, see below). Hyperparameters are declared per tier in
 `core/hyperparams.py`. The hybrid tier trains in mini-batches (16.8 s → 2.3 s).
 Phases A–B of `docs/superpowers/specs/2026-07-26-training-studio-design.md`.
 
@@ -130,6 +131,30 @@ viewport, which lands back in `_fit_columns`. Address columns through the
 already and broke two tests pinned to column 5. See
 `docs/superpowers/specs/2026-07-29-training-studio-width-design.md`.
 
+PCR replaces the sklearn placeholder (2026-07-29): the default tier is now
+`pcr` — `StandardScaler → PCA → LinearRegression`, 38 parameters at its usual
+setting against the MLP's 2,850. It fits in **one closed-form step**, so it has
+no epoch loop: `fit()` sweeps `n_components = 1..min(n_train − 1, 10)` and
+reports one `EpochUpdate` per candidate, and the Studio's chart plots
+**components, not epochs**. Selection is by MSE over folds that group whole
+angle levels — a random fold would rank component counts on grid reproduction,
+the same leak `split_matrix` fixes. Every epoch-shaped surface keys off one
+predicate, `is_iterative(tier)`, defined as `tier in TIER_ROLES`: PCR declares
+no roles, so the cost probe, Auto-tune, the extended-search checkbox and
+`suggest_next` all stand down for it, and `quick_tune`/`search_specs` raise
+rather than fail obscurely. The verdict comes from `assess_component_sweep`,
+never `assess_convergence` — the latter reads a sweep rising past its optimum
+as "the step size is too large". **Accepted cost:** angle MAE roughly doubles
+(9.6° → 16.5° on the default grid) while load MAE more than halves
+(0.97 → 0.40 kN). Adding components does not recover it — k=10 is full rank
+and scores no better than k=2 — so the limit is the linear head, not PCA
+truncation, and `PLSRegression` would not help. **Never pin a test to a
+particular `n_components`:** past k=2 the cross-validated surface is flat
+(4–12% spread over k=2..10) and the winner moves with the fold shuffle,
+measured across k=3..8 by seed. The assertable property is that k=1 loses, by
+3.0–3.7×. See
+`docs/superpowers/specs/2026-07-29-pcr-model-tier-design.md`.
+
 ## What AutoFork Is
 
 Desktop **analysis and recommendation** app (PySide6) for a front-fork durability
@@ -171,7 +196,8 @@ autofork/
 │   ├── envelope.py      # F1: validation, grid enumeration, snap-to-increment
 │   ├── strain.py        # F3.2: generate_strain() stub — SEAM #1 + target validation
 │   ├── matrix.py        # F3.1/3.3: sweep grid → DataFrame (index,angle,load,SG1..SG10)
-│   ├── model.py         # F3.4: Regressor protocol + SklearnPlaceholder + tier registry/make_regressor — SEAM #2
+│   ├── model.py         # F3.4: Regressor protocol + split_matrix + tier registry/make_regressor — SEAM #2
+│   ├── model_pcr.py     # F3.4: PCRRegressor (StandardScaler→PCA→LinearRegression) — default tier
 │   ├── model_hybrid.py  # F3.4/M6: HybridMLPCNN (PyTorch) — CNN(2×5)+MLP → (angle,load)
 │   ├── training.py      # epoch contract (on_epoch), convergence verdict, baseline gate
 │   ├── hyperparams.py   # per-tier hyperparameter schema + validation (NFR-4)
@@ -206,9 +232,9 @@ autofork/
 - **`core/strain.generate_strain(angle, load, target, rng)`** — random stub now; real bench
   measurements later (M5). Locked signature; only its body changes on swap.
 - **`core/model.Regressor`** (fit/predict/save/load protocol) — two coexisting tiers behind
-  `make_regressor(tier, seed, **hp)`: `SklearnPlaceholder` (StandardScaler → MLPRegressor,
-  default) and `HybridMLPCNN` (PyTorch, M6 — implemented). Tier chosen per run via the Train-panel
-  dropdown; recorded in `run_meta.model_tier`.
+  `make_regressor(tier, seed, **hp)`: `PCRRegressor` (StandardScaler → PCA → LinearRegression,
+  default) and `HybridMLPCNN` (PyTorch, M6 — implemented). Tier chosen per run via the Studio's
+  model dropdown; recorded in `run_meta.model_tier`.
 
 Swapping either must NOT touch the sweep/matrix/worker/UI code.
 

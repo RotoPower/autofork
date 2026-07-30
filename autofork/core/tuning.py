@@ -23,6 +23,7 @@ from autofork.core.hyperparams import (
     PARAMS_PER_ROW,
     TIER_ROLES,
     HyperparamSpec,
+    is_iterative,
     n_params,
     validate_hyperparams,
 )
@@ -59,6 +60,15 @@ LADDER_DIVISORS = (1, 3, 6)
 # Above this estimate the Studio turns amber and asks for a second click.
 WARN_SECONDS = 60.0
 
+def _require_iterative(tier: str) -> None:
+    """A search needs an epoch budget to spend. Closed-form tiers have none."""
+    if not is_iterative(tier):
+        raise ValueError(
+            f"{tier!r} is closed-form: it sweeps its own settings on every fit, "
+            "so there is nothing for a search to allocate a budget to"
+        )
+
+
 def search_specs(tier: str, extended: bool = False) -> tuple[HyperparamSpec, ...]:
     """The parameters this search may vary, in declaration order.
 
@@ -69,6 +79,7 @@ def search_specs(tier: str, extended: bool = False) -> tuple[HyperparamSpec, ...
     draws that remain. Tier-2 parameters stay settable by hand -- they are simply
     not varied by the search.
     """
+    _require_iterative(tier)
     epoch_key = TIER_ROLES[tier]["epochs"]
     max_tier = 2 if extended else 1
     return tuple(
@@ -77,31 +88,16 @@ def search_specs(tier: str, extended: bool = False) -> tuple[HyperparamSpec, ...
     )
 
 
-def _min_params(tier: str) -> int:
-    """Parameter count of the smallest configuration the tier's space allows.
-
-    Only `hidden_layer_sizes` moves the count (sklearn); the hybrid tier is a
-    fixed architecture, so its single value is both the min and the max.
-    """
-    width = {spec.name: spec for spec in HYPERPARAM_SCHEMA[tier]}.get(
-        "hidden_layer_sizes"
-    )
-    if width is None:
-        return n_params(tier, {})
-    return min(n_params(tier, {"hidden_layer_sizes": choice})
-               for choice in width.choices)
-
-
 def budget_applies(tier: str, n_train: int) -> bool:
-    """True when at least one configuration in this tier's space fits the ceiling.
+    """True when the tier's cheapest configuration fits the parameter ceiling.
 
-    When none does -- the case on the default 78-row envelope, where the ceiling
-    is 620 and the cheapest configuration anywhere is 914 -- the filter is
-    disabled rather than rejecting the entire search space, and the model panel's
-    advisory carries the message instead. Get this wrong and Auto-tune deadlocks
-    on the app's own defaults.
+    When none does, the filter is disabled rather than rejecting the entire
+    search space, and the model panel's advisory carries the message instead.
+    `HybridMLPCNN` is a fixed 7,178-parameter architecture, so on every
+    realistic grid this is False. Get it wrong and Auto-tune deadlocks on the
+    app's own defaults.
     """
-    return _min_params(tier) <= PARAMS_PER_ROW * n_train
+    return n_params(tier, {}) <= PARAMS_PER_ROW * n_train
 
 
 def ladder(n_configs: int = TUNE_CONFIGS) -> tuple[tuple[int, int], ...]:
@@ -222,6 +218,7 @@ def quick_tune(
 
     Returns a proposal, never a model: the engineer still runs stage 3.
     """
+    _require_iterative(tier)
     if n_configs < 1:
         raise ValueError("n_configs must be at least 1")
 

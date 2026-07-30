@@ -5,6 +5,7 @@ import pytest
 from autofork.core.hyperparams import (
     HYPERPARAM_SCHEMA,
     TIER_ROLES,
+    is_iterative,
     validate_hyperparams,
 )
 from autofork.core.tuning import (
@@ -23,6 +24,15 @@ from autofork.core.tuning import (
     suggest_config,
     top_trials,
 )
+
+
+def searchable_tiers():
+    """The tiers a search can touch at all.
+
+    A closed-form tier declares no epoch budget, so `search_specs` refuses it by
+    design — these coverage assertions are about the tiers that have a space.
+    """
+    return [tier for tier in HYPERPARAM_SCHEMA if is_iterative(tier)]
 
 
 def one_config(tier, seed=0):
@@ -50,20 +60,22 @@ def draw_many(tier, seed, count):
     return drawn
 
 
-def test_search_spaces_cover_every_tier():
-    assert all(search_specs(tier) for tier in HYPERPARAM_SCHEMA)
+def test_search_spaces_cover_every_searchable_tier():
+    assert searchable_tiers()
+    assert all(search_specs(tier) for tier in searchable_tiers())
 
 
 def test_the_epoch_parameter_is_never_searched():
     """The ladder sets epochs per rung; searching that parameter would fight it."""
-    for tier in HYPERPARAM_SCHEMA:
+    for tier in searchable_tiers():
         specs = search_specs(tier, extended=True)
         assert TIER_ROLES[tier]["epochs"] not in {spec.name for spec in specs}
 
 
 def test_search_space_is_the_rest_of_the_schema():
     """Extended search covers every schema parameter except the ladder's epoch."""
-    for tier, specs in HYPERPARAM_SCHEMA.items():
+    for tier in searchable_tiers():
+        specs = HYPERPARAM_SCHEMA[tier]
         searched = {spec.name for spec in search_specs(tier, extended=True)}
         assert searched == {spec.name for spec in specs} - {TIER_ROLES[tier]["epochs"]}
 
@@ -130,17 +142,22 @@ def test_the_sampler_warms_up_on_only_four_random_trials():
 
 
 def test_a_sampled_config_always_passes_validation():
-    for tier in HYPERPARAM_SCHEMA:
+    for tier in searchable_tiers():
         for config in draw_many(tier, 3, 6):
             values = validate_hyperparams(tier, config)
             assert validate_hyperparams(tier, values) == values
 
 
-def test_tuple_choices_survive_the_round_trip_through_optuna():
-    """Optuna categoricals must be JSON primitives, so tuple choices are
-    suggested by index and mapped back."""
-    for config in draw_many("sklearn-placeholder", 1, 6):
-        assert config["hidden_layer_sizes"] in ((32, 16), (64, 32), (128, 64))
+def test_a_closed_form_tier_cannot_be_searched():
+    """With the sweep inside every train there is nothing for a ladder to find,
+    and TIER_ROLES has no epoch key to spend a budget on."""
+    from autofork.core.tuning import quick_tune, search_specs
+
+    with pytest.raises(ValueError):
+        search_specs("pcr")
+    X, y = small_xy()
+    with pytest.raises(ValueError):
+        quick_tune("pcr", X, y, seed=42, n_configs=2)
 
 
 def test_the_estimate_scales_with_the_measured_rate():
@@ -233,15 +250,6 @@ def test_the_winning_score_is_the_best_score_seen():
     assert result.score == min(trial.score for trial in result.trials)
 
 
-def test_the_sklearn_tier_tunes_too():
-    X, y = small_xy()
-    result = quick_tune("sklearn-placeholder", X, y, seed=42, n_configs=2)
-    assert set(result.hyperparams) == {
-        "hidden_layer_sizes", "learning_rate_init", "alpha", "max_iter"
-    }
-    assert result.hyperparams["max_iter"] == 1000
-
-
 def test_a_config_count_below_one_is_rejected():
     X, y = small_xy()
     with pytest.raises(ValueError):
@@ -292,7 +300,7 @@ def test_extended_search_adds_tier_two():
 def test_epochs_are_never_searched():
     """The ladder owns the epoch budget at every tier level."""
     from autofork.core.tuning import search_specs
-    for tier in ("hybrid-mlp-cnn", "sklearn-placeholder"):
+    for tier in ("hybrid-mlp-cnn",):
         for extended in (False, True):
             names = {s.name for s in search_specs(tier, extended=extended)}
             assert "epochs" not in names and "max_iter" not in names
@@ -308,8 +316,9 @@ def test_budget_scales_with_matrix_rows():
 
 
 def test_budget_filter_is_skipped_when_nothing_fits():
-    """On the default 78-row envelope the ceiling is 620 and the cheapest config
-    anywhere is 914. A hard filter would leave the tuner nothing to run."""
+    """A hard filter would leave the tuner nothing to run. HybridMLPCNN is a
+    fixed 7,178-parameter architecture, so on any realistic grid nothing fits
+    the ceiling and the model panel's advisory carries the message instead."""
     from autofork.core.tuning import budget_applies
-    assert budget_applies("sklearn-placeholder", n_train=62) is False
-    assert budget_applies("sklearn-placeholder", n_train=149) is True
+    assert budget_applies("hybrid-mlp-cnn", n_train=717) is False
+    assert budget_applies("hybrid-mlp-cnn", n_train=718) is True

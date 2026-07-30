@@ -343,13 +343,6 @@ def test_hyperparameter_tooltip_carries_the_whole_set(qtbot):
     assert "\n" not in tooltip
 
 
-def test_panel_starts_on_the_sklearn_tier_with_its_defaults(qtbot):
-    panel = ModelPanel()
-    qtbot.addWidget(panel)
-    assert panel.tier == "sklearn-placeholder"
-    assert panel.values() == defaults_for("sklearn-placeholder")
-
-
 def test_switching_tier_rebuilds_the_form(qtbot):
     panel = ModelPanel()
     qtbot.addWidget(panel)
@@ -404,24 +397,33 @@ def test_an_unparseable_entry_raises_with_its_field(qtbot):
     assert excinfo.value.field == "epochs"
 
 
-def test_the_panel_offers_tuning_with_no_estimate_yet(qtbot):
+def tuning_panel(qtbot):
+    """A panel on an iterative tier — the only kind with a search to cost.
+
+    Auto-tune and its estimate do not exist on a closed-form tier, so a test
+    about them has to say which tier it means rather than lean on the default.
+    """
     panel = ModelPanel()
     qtbot.addWidget(panel)
+    panel.set_tier("hybrid-mlp-cnn")
+    return panel
+
+
+def test_the_panel_offers_tuning_with_no_estimate_yet(qtbot):
+    panel = tuning_panel(qtbot)
     assert panel.btn_tune.text() == "Auto-tune"
     assert "12 configs" in panel.estimate_label.text()
 
 
 def test_a_measured_rate_becomes_a_seconds_estimate(qtbot):
-    panel = ModelPanel()
-    qtbot.addWidget(panel)
+    panel = tuning_panel(qtbot)
     panel.set_rate(0.02)  # 700 epoch-units -> about 14 s
     assert "14 s" in panel.estimate_label.text()
     assert "12 configs" in panel.estimate_label.text()
 
 
 def test_a_short_estimate_starts_tuning_on_the_first_click(qtbot):
-    panel = ModelPanel()
-    qtbot.addWidget(panel)
+    panel = tuning_panel(qtbot)
     panel.set_rate(0.02)
     requested = []
     panel.tune_requested.connect(lambda: requested.append(1))
@@ -432,8 +434,7 @@ def test_a_short_estimate_starts_tuning_on_the_first_click(qtbot):
 
 def test_a_long_estimate_needs_a_second_click(qtbot):
     """Spec section 3: no fixed 'this may take a while' - only a measured one."""
-    panel = ModelPanel()
-    qtbot.addWidget(panel)
+    panel = tuning_panel(qtbot)
     panel.set_rate(0.5)  # 700 epoch-units -> 350 s
     requested = []
     panel.tune_requested.connect(lambda: requested.append(1))
@@ -450,8 +451,7 @@ def test_a_long_estimate_needs_a_second_click(qtbot):
 
 
 def test_a_long_estimate_is_shown_in_amber(qtbot):
-    panel = ModelPanel()
-    qtbot.addWidget(panel)
+    panel = tuning_panel(qtbot)
     panel.set_rate(0.5)
     assert COLORS["amber"] in panel.estimate_label.styleSheet()
     panel.set_rate(0.02)
@@ -459,8 +459,7 @@ def test_a_long_estimate_is_shown_in_amber(qtbot):
 
 
 def test_a_new_rate_disarms_a_pending_confirmation(qtbot):
-    panel = ModelPanel()
-    qtbot.addWidget(panel)
+    panel = tuning_panel(qtbot)
     panel.set_rate(0.5)
     panel.btn_tune.click()
     assert panel.tune_armed is True
@@ -469,8 +468,7 @@ def test_a_new_rate_disarms_a_pending_confirmation(qtbot):
 
 
 def test_disabling_the_inputs_disables_tuning_too(qtbot):
-    panel = ModelPanel()
-    qtbot.addWidget(panel)
+    panel = tuning_panel(qtbot)
     panel.set_enabled_inputs(False)
     assert panel.btn_tune.isEnabled() is False
     panel.set_enabled_inputs(True)
@@ -486,3 +484,75 @@ def test_set_error_shows_the_message_and_clear_hides_it(qtbot):
     assert "0.1" in panel.error_label.text()
     panel.clear_error()
     assert panel.error_label.isHidden()
+
+
+def test_the_chart_labels_its_axis_with_the_tier_unit(qtbot):
+    chart = LiveLossChart()
+    qtbot.addWidget(chart)
+    chart.set_progress_unit("component")
+    assert chart.progress_unit == "component"
+    chart.append(EpochUpdate(epoch=1, train_loss=1.0, val_loss=1.0, lr=0.0))
+    chart.flush()
+    # The rendered label is the point of the change, so assert it directly.
+    assert chart._axes.get_xlabel() == "component"
+
+
+def test_the_chart_defaults_to_epochs(qtbot):
+    chart = LiveLossChart()
+    qtbot.addWidget(chart)
+    assert chart.progress_unit == "epoch"
+    chart.append(EpochUpdate(epoch=1, train_loss=1.0, val_loss=1.0, lr=0.0))
+    chart.flush()
+    assert chart._axes.get_xlabel() == "epoch"
+
+
+def test_the_banner_uses_the_tier_unit_in_its_detail_line(qtbot):
+    banner = VerdictBanner()
+    qtbot.addWidget(banner)
+    verdict = ConvergenceVerdict(
+        "converged", 2, True, "Best fit at 2 of 10 components."
+    )
+    banner.set_verdict(verdict, None, "component")
+    assert "stopped at component 2" in banner.detail.text()
+
+
+def test_the_panel_starts_on_pcr_with_its_defaults(qtbot):
+    panel = ModelPanel()
+    qtbot.addWidget(panel)
+    assert panel.tier == "pcr"
+    assert panel.values() == defaults_for("pcr")
+    assert panel.values()["n_components"] == "auto"
+
+
+def test_the_panel_hides_search_controls_on_a_closed_form_tier(qtbot):
+    from autofork.ui.widgets.training_studio.model_panel import CLOSED_FORM_NOTE
+
+    panel = ModelPanel()
+    qtbot.addWidget(panel)
+    assert panel.btn_tune.isHidden()
+    assert panel.extended_check.isHidden()
+    assert panel.estimate_label.text() == CLOSED_FORM_NOTE
+
+    panel.set_tier("hybrid-mlp-cnn")
+    assert not panel.btn_tune.isHidden()
+    assert not panel.extended_check.isHidden()
+    assert panel.estimate_label.text() != CLOSED_FORM_NOTE
+
+
+def test_a_measured_rate_never_overwrites_the_closed_form_note(qtbot):
+    """set_rate arrives from whichever tier was probed; it must not repaint a
+    cost estimate onto a tier that has none."""
+    from autofork.ui.widgets.training_studio.model_panel import CLOSED_FORM_NOTE
+
+    panel = ModelPanel()
+    qtbot.addWidget(panel)
+    panel.set_rate(0.02)
+    assert panel.estimate_label.text() == CLOSED_FORM_NOTE
+
+
+def test_pcr_never_trips_the_parameter_advisory(qtbot):
+    """38 parameters against a 620 ceiling — the point of the tier."""
+    panel = ModelPanel()
+    qtbot.addWidget(panel)
+    panel.set_rows(62)
+    assert panel.advisory_label.isHidden()

@@ -26,8 +26,8 @@ def attempt(n):
     """One history row, four hyperparameter lines tall."""
     return AttemptRecord(
         n=n,
-        tier="sklearn-placeholder",
-        hyperparams=defaults_for("sklearn-placeholder"),
+        tier="pcr",
+        hyperparams=defaults_for("pcr"),
         metrics={"r2_test": 0.9},
         verdict=ConvergenceVerdict("converged", 63, True, "reason"),
         epochs_run=63,
@@ -285,3 +285,11 @@ def test_reset_clears_the_tuning_status(studio):
     tune_once(studio)
     studio.reset()
     assert studio.tune_status.text() == ""
+
+
+def test_switching_tier_reunits_the_chart_and_clears_the_rate(qtbot):
+    dialog = TrainingStudioDialog()
+    qtbot.addWidget(dialog)
+    assert dialog.chart.progress_unit == "component"
+    dialog.model_panel.set_tier("hybrid-mlp-cnn")
+    assert dialog.chart.progress_unit == "epoch"

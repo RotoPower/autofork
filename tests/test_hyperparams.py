@@ -32,13 +32,6 @@ def test_hybrid_defaults_match_the_spec():
     assert values["weight_decay"] == 1e-5
 
 
-def test_sklearn_defaults_match_the_spec():
-    values = defaults_for("sklearn-placeholder")
-    assert values["hidden_layer_sizes"] == (64, 32)
-    assert values["learning_rate_init"] == 0.001
-    assert values["max_iter"] == 1000
-
-
 def test_defaults_for_unknown_tier_raises():
     with pytest.raises(ValueError):
         defaults_for("nope")
@@ -78,10 +71,8 @@ def test_validate_coerces_int_and_normalises_list_choices():
     """run_meta.json round-trips tuples as lists, so both must be accepted."""
     values = validate_hyperparams("hybrid-mlp-cnn", {"epochs": 120.0})
     assert values["epochs"] == 120 and isinstance(values["epochs"], int)
-    values = validate_hyperparams(
-        "sklearn-placeholder", {"hidden_layer_sizes": [64, 32]}
-    )
-    assert values["hidden_layer_sizes"] == (64, 32)
+    values = validate_hyperparams("hybrid-mlp-cnn", {"batch_size": 32})
+    assert values["batch_size"] == 32
 
 
 def test_every_default_passes_its_own_validation():
@@ -139,34 +130,79 @@ def test_converged_below_the_baseline_suggests_nothing():
     ) is None
 
 
-def test_sklearn_tier_uses_its_own_hyperparameter_names():
-    current = defaults_for("sklearn-placeholder")
-    suggestion = suggest_next(
-        verdict("still_improving"), "sklearn-placeholder", current
-    )
-    assert suggestion.values["max_iter"] == 2000
-    suggestion = suggest_next(verdict("plateau"), "sklearn-placeholder", current)
-    assert suggestion.values["learning_rate_init"] == pytest.approx(1e-3 / 3)
-
-
 def test_suggested_values_always_pass_validation():
+    from autofork.core.hyperparams import is_iterative
+
     for tier in HYPERPARAM_SCHEMA:
+        if not is_iterative(tier):
+            continue
         for state in ("still_improving", "plateau", "diverging"):
             suggestion = suggest_next(verdict(state), tier, defaults_for(tier))
             assert validate_hyperparams(tier, suggestion.values) == suggestion.values
 
 
-def test_every_tier_declares_its_lr_and_epoch_roles():
+def test_every_iterative_tier_declares_its_lr_and_epoch_roles():
+    """Closed-form tiers declare no roles — that absence is what marks them."""
+    from autofork.core.hyperparams import is_iterative
+
     for tier, specs in HYPERPARAM_SCHEMA.items():
+        if not is_iterative(tier):
+            continue
         names = {spec.name for spec in specs}
         assert TIER_ROLES[tier]["lr"] in names
         assert TIER_ROLES[tier]["epochs"] in names
 
 
+def test_pcr_schema_has_exactly_one_hyperparameter():
+    specs = HYPERPARAM_SCHEMA["pcr"]
+    assert len(specs) == 1
+    assert specs[0].name == "n_components"
+    assert specs[0].kind == "choice"
+    assert specs[0].default == "auto"
+    assert specs[0].choices == ("auto", 1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
+
+
+def test_pcr_rejects_a_component_count_outside_its_choices():
+    with pytest.raises(HyperparamError) as excinfo:
+        validate_hyperparams("pcr", {"n_components": 11})
+    assert excinfo.value.field == "n_components"
+
+
+def test_is_iterative_marks_the_closed_form_tier():
+    from autofork.core.hyperparams import is_iterative
+
+    assert is_iterative("hybrid-mlp-cnn") is True
+    assert is_iterative("pcr") is False
+    with pytest.raises(ValueError):
+        is_iterative("nope")
+
+
+def test_progress_unit_names_what_one_report_is():
+    from autofork.core.hyperparams import progress_unit
+
+    assert progress_unit("hybrid-mlp-cnn") == "epoch"
+    assert progress_unit("pcr") == "component"
+
+
+def test_pcr_param_count_is_loadings_plus_coefficients():
+    from autofork.core.hyperparams import n_params
+
+    # 10 loadings per component, plus 2 coefficients per component, plus 2
+    # intercepts.
+    assert n_params("pcr", {"n_components": 3}) == 38
+    assert n_params("pcr", {"n_components": 10}) == 122
+    # "auto" is reported at the worst case the sweep can reach.
+    assert n_params("pcr", {"n_components": "auto"}) == 122
+
+
+def test_a_closed_form_tier_gets_no_retry_suggestion():
+    """PCR has one knob and the sweep already tried every setting of it."""
+    for state in ("still_improving", "plateau", "diverging"):
+        assert suggest_next(verdict(state), "pcr", defaults_for("pcr")) is None
+
+
 def test_param_counts_are_exact():
     from autofork.core.hyperparams import n_params
-    assert n_params("sklearn-placeholder", {"hidden_layer_sizes": (32, 16)}) == 914
-    assert n_params("sklearn-placeholder", {"hidden_layer_sizes": (64, 32)}) == 2850
     assert n_params("hybrid-mlp-cnn", {"lr": 1e-3}) == 7178
 
 

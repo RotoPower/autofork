@@ -14,12 +14,15 @@ from autofork.core.diagnostics import compute_diagnostics
 from autofork.core.hyperparams import (
     TIER_ROLES,
     HyperparamError,
+    is_iterative,
+    progress_unit,
     validate_hyperparams,
 )
 from autofork.core.model import make_regressor, split_matrix
 from autofork.core.training import (
     ConvergenceVerdict,
     TrainingOutcome,
+    assess_component_sweep,
     assess_convergence,
     baseline_scores,
 )
@@ -111,6 +114,10 @@ class TrainingWorker(QObject):
         there, not something worth a failure dialog.
         """
         try:
+            if not is_iterative(tier):
+                # Nothing to time: a closed-form tier has no per-epoch rate, and
+                # the Studio hides the cost estimate for it.
+                return
             if df is None or len(df) < MIN_ROWS:
                 return
             X_train, _, y_train, _ = split_matrix(df, seed=seed)
@@ -164,8 +171,19 @@ class TrainingWorker(QObject):
                 metrics["r2_angle"] > baseline["r2_angle"]
                 and metrics["r2_load"] > baseline["r2_load"]
             )
-            max_epochs = hp.get("epochs", hp.get("max_iter", 0))
-            verdict = assess_convergence(history, max_epochs, beats)
+            if is_iterative(tier):
+                max_epochs = hp.get("epochs", hp.get("max_iter", 0))
+                verdict = assess_convergence(history, max_epochs, beats)
+            else:
+                verdict = assess_component_sweep(
+                    history,
+                    chosen_k=model.n_components_,
+                    n_max=model.n_max_,
+                    beats_baseline=beats,
+                    clamped_from=(
+                        model.n_components if model.clamped_ else None
+                    ),
+                )
 
             cancelled = self._cancel.is_set()
             if cancelled:
@@ -173,7 +191,8 @@ class TrainingWorker(QObject):
                     verdict.state,
                     verdict.stopped_epoch,
                     verdict.beats_baseline,
-                    f"Stopped by you at epoch {verdict.stopped_epoch}.",
+                    f"Stopped by you at {progress_unit(tier)} "
+                    f"{verdict.stopped_epoch}.",
                 )
 
             self.finished.emit(
