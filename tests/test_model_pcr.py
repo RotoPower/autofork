@@ -9,6 +9,7 @@ from autofork.core.model_pcr import (
     PCRRegressor,
     angle_folds,
     component_ceiling,
+    selection_folds,
 )
 from autofork.core.training import EpochUpdate
 
@@ -28,6 +29,26 @@ def tiny_xy(n_rows: int, n_levels: int = 3, seed: int = 0):
     angle = np.array([float(30 + 10 * (i % n_levels)) for i in range(n_rows)])
     load = X[:, 1] * 0.8 + 5
     return X, np.column_stack([angle, load])
+
+
+def one_level_xy(n_rows: int = 20, seed: int = 0):
+    """A load-only sweep at a fixed inclination: one angle level, ten channels
+    driven by a single shared factor plus per-channel jitter, and a noisy load.
+
+    One component carries the factor; the rest can only fit jitter, so held-out
+    error bottoms out well below the ceiling while in-sample error keeps falling.
+    Both details are load-bearing. The channels cannot be separated by variance,
+    because `StandardScaler` gives every one of them unit variance before PCA
+    sees it, so the structure has to be shared direction versus independent
+    jitter -- as it is in the real rosette. And the load has to carry noise: with
+    a noiseless target the extra components genuinely do sharpen the estimate of
+    the factor, and the largest k is then the honest choice.
+    """
+    rng = np.random.default_rng(seed)
+    factor = rng.uniform(0, 100, size=(n_rows, 1))
+    X = factor + rng.normal(0, 8, size=(n_rows, 10))
+    load = factor[:, 0] * 0.8 + 5.0 + rng.normal(0, 10, n_rows)
+    return X, np.column_stack([np.full(n_rows, 90.0), load])
 
 
 def test_component_ceiling_is_bounded_by_rows_and_features():
@@ -162,6 +183,50 @@ def test_too_few_rows_to_cross_validate_falls_back_to_training_loss():
     PCRRegressor(seed=0).fit(X, y, on_epoch=lambda u: (seen.append(u), True)[1])
     assert seen
     assert all(u.val_loss is None for u in seen)
+
+
+def test_one_angle_level_still_selects_on_held_out_rows():
+    """A load-only sweep cannot group folds by angle, but in-sample MSE never
+    rises with k, so falling back to it would always crown the largest k.
+
+    With one level there are no neighbouring levels to leak, so plain random
+    folds are legitimate here -- the reason grouping exists does not apply.
+    """
+    for seed in range(6):
+        X, y = one_level_xy(seed=seed)
+        seen: list[EpochUpdate] = []
+        model = PCRRegressor(seed=seed)
+        model.fit(X, y, on_epoch=lambda u: (seen.append(u), True)[1])
+        assert all(u.val_loss is not None for u in seen)
+
+        # The in-sample curve never rises, so selecting on it would crown n_max.
+        in_sample = [u.train_loss for u in seen]
+        assert in_sample == sorted(in_sample, reverse=True)
+        assert model.n_max_ == 10
+        assert model.n_components_ < model.n_max_
+
+
+def test_the_fallback_folds_are_a_seeded_partition_of_the_rows():
+    X, y = one_level_xy()
+    a = selection_folds(y, seed=3)
+    b = selection_folds(y, seed=3)
+    assert [mask.tolist() for mask in a] == [mask.tolist() for mask in b]
+    assert np.sum(a, axis=0).tolist() == [1] * len(y)
+
+
+def test_the_component_choice_does_not_depend_on_the_load_unit():
+    """The criterion averaged raw squared error across both target columns, mixing
+    degrees squared with kilonewtons squared -- so whichever target carried the
+    larger numeric range decided k. Load in newtons must choose as kN does.
+    """
+    X, y = grid_xy()
+    in_kn = PCRRegressor(seed=42)
+    in_kn.fit(X, y)
+    rescaled = y.copy()
+    rescaled[:, 1] *= 1000.0
+    in_newtons = PCRRegressor(seed=42)
+    in_newtons.fit(X, rescaled)
+    assert in_newtons.n_components_ == in_kn.n_components_
 
 
 def test_predict_returns_two_columns():

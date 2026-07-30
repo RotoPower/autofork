@@ -155,6 +155,33 @@ measured across k=3..8 by seed. The assertable property is that k=1 loses, by
 3.0–3.7×. See
 `docs/superpowers/specs/2026-07-29-pcr-model-tier-design.md`.
 
+PCR selection hygiene (2026-07-30): two ways the component sweep could pick `k`
+for the wrong reason. **In-sample fallback:** a load-only sweep at a fixed
+inclination gives `angle_folds` one level and nothing to group, and the old
+fallback was the in-sample MSE — which for nested PCA subspaces never rises with
+`k`, so it crowned `n_max` every time (verified: 21 rows, `k=10` of 10 at every
+seed), choosing complexity by the one criterion that cannot penalise it.
+`selection_folds()` now falls back to random `row_folds()`; random is sound
+*because* there is one level, since the neighbour leak grouping exists to prevent
+needs two. Below `CV_FOLDS + 1` rows the in-sample path remains, and remains
+unreachable through the app (`MIN_ROWS = 10` in `training_worker.py`).
+**Unit-dependent criterion:** the loss averaged raw squared error across both
+target columns, mixing degrees² with kN², so the target with the larger numeric
+range decided `k` — angle by accident today, and load if an engineer ever entered
+newtons (measured: same matrix, same seed, `k=3` in kN against `k=10` in N).
+`target_scales()` divides each target by its own variance; a constant column
+scales by 1.0 rather than dividing by zero. Scales come from the **full training
+set, once** — per-fold scales would make the folds incommensurable. The
+normalised value is also what `EpochUpdate` reports, deliberately: the Studio's
+curve must bottom out at the `k` the model keeps, and a test pins the chosen `k`
+to the argmin of the *emitted* `val_loss`. On the default grid `k` is unchanged
+(4, 8, 5, 5, 4 by seed), so the accuracy figures above still hold — this buys
+unit-independence, not accuracy. Still open from the same audit, both entangled
+with per-target `k`: the argmin sits on a surface flatter than its own fold noise
+(±52–94 against a best mean of 213–314, which is why no test may pin a
+particular `k`), and the Studio's attempt history lets a test-set score choose
+among attempts.
+
 ## What AutoFork Is
 
 Desktop **analysis and recommendation** app (PySide6) for a front-fork durability

@@ -10,6 +10,11 @@ readings actually carry.
 Ten PCR fits are instantaneous, so the sweep runs on every train rather than
 being deferred to a search. `core/tuning.py` is therefore never asked to tune
 this tier.
+
+The losses it reports are each target's squared error in units of that target's
+own variance (see `target_scales`), not raw MSE. That is deliberately the same
+number the sweep selects on, so the curve the engineer reads bottoms out at the
+k the model actually keeps.
 """
 from __future__ import annotations
 
@@ -57,8 +62,8 @@ def angle_folds(y, seed: int, n_folds: int = CV_FOLDS) -> list[np.ndarray]:
     angle range rather than a contiguous band at one end of it — a contiguous
     band would score extrapolation. The shuffle is seeded (NFR-2).
 
-    Returns [] when there are fewer than two levels to group, which is the
-    caller's signal to monitor the training loss instead.
+    Returns [] when there are fewer than two levels to group; `selection_folds`
+    is what decides what to do about that.
     """
     angles = np.asarray(y, dtype=float)[:, 0]
     levels = np.unique(angles)
@@ -67,6 +72,56 @@ def angle_folds(y, seed: int, n_folds: int = CV_FOLDS) -> list[np.ndarray]:
         return []
     shuffled = np.random.default_rng(seed).permutation(levels)
     return [np.isin(angles, group) for group in np.array_split(shuffled, n_folds)]
+
+
+def row_folds(n: int, seed: int, n_folds: int = CV_FOLDS) -> list[np.ndarray]:
+    """Held-out boolean masks over shuffled rows, ignoring any grouping. Seeded."""
+    n_folds = int(min(n_folds, n))
+    if n_folds < 2:
+        return []
+    order = np.random.default_rng(seed).permutation(n)
+    folds = []
+    for group in np.array_split(order, n_folds):
+        held = np.zeros(n, dtype=bool)
+        held[group] = True
+        folds.append(held)
+    return folds
+
+
+def selection_folds(y, seed: int, n_folds: int = CV_FOLDS) -> list[np.ndarray]:
+    """The folds `n_components` is chosen on: grouped by angle where that means
+    something, random rows where it does not.
+
+    A single angle level -- a load-only sweep at a fixed inclination -- leaves
+    `angle_folds` nothing to group, and the fallback must not be the in-sample
+    error: for nested PCA subspaces that never rises with k, so it would crown
+    the largest candidate every time, choosing complexity by the one criterion
+    that cannot penalise it. Random folds are sound here precisely because there
+    is one level: the neighbour leak that grouping exists to prevent needs two.
+    """
+    grouped = angle_folds(y, seed, n_folds)
+    return grouped if grouped else row_folds(len(y), seed, n_folds)
+
+
+def target_scales(y) -> np.ndarray:
+    """Per-target divisors that make the selection criterion dimensionless.
+
+    Averaging raw squared error across the targets mixes degrees squared with
+    kilonewtons squared, so the target carrying the larger numeric range decides
+    k -- and the answer changes if the same load is entered in newtons. Dividing
+    each column by its own variance removes the units, and with them the
+    accidental weighting.
+
+    A constant column (one angle level) has zero variance and no error to
+    normalise, so it scales by 1.0 rather than dividing by zero.
+    """
+    variances = np.var(np.asarray(y, dtype=float), axis=0)
+    return np.where(variances > 0.0, variances, 1.0)
+
+
+def scaled_mse(pred, y, scales) -> float:
+    """Mean squared error per target, each in units of its own variance."""
+    return float(np.mean((np.asarray(pred, dtype=float) - y) ** 2 / scales))
 
 
 class PCRRegressor:
@@ -103,7 +158,7 @@ class PCRRegressor:
             ("lr", LinearRegression()),
         ])
 
-    def _cv_loss(self, X, y, k: int, folds) -> float | None:
+    def _cv_loss(self, X, y, k: int, folds, scales) -> float | None:
         if not folds:
             return None
         losses = []
@@ -113,7 +168,7 @@ class PCRRegressor:
             # ceiling can bite before the sweep's does.
             fold_k = min(k, component_ceiling(int(train.sum())))
             pipe = self._pipeline(fold_k).fit(X[train], y[train])
-            losses.append(float(np.mean((pipe.predict(X[held]) - y[held]) ** 2)))
+            losses.append(scaled_mse(pipe.predict(X[held]), y[held], scales))
         return float(np.mean(losses))
 
     def fit(self, X, y, on_epoch: EpochCallback | None = None) -> None:
@@ -122,7 +177,10 @@ class PCRRegressor:
         self.n_max_ = component_ceiling(len(X))
         # Below CV_FOLDS + 1 rows there is nothing worth holding out, and the
         # sweep monitors the training loss instead.
-        folds = angle_folds(y, self.seed) if len(X) > CV_FOLDS else []
+        folds = selection_folds(y, self.seed) if len(X) > CV_FOLDS else []
+        # One yardstick for the whole sweep, taken from the full training set:
+        # per-fold scales would make the folds incommensurable with each other.
+        scales = target_scales(y)
 
         if self.n_components == AUTO:
             self.clamped_ = False
@@ -136,8 +194,8 @@ class PCRRegressor:
         best_k, best_loss = None, float("inf")
         for k in candidates:
             pipe = self._pipeline(k).fit(X, y)
-            train_loss = float(np.mean((pipe.predict(X) - y) ** 2))
-            val_loss = self._cv_loss(X, y, k, folds)
+            train_loss = scaled_mse(pipe.predict(X), y, scales)
+            val_loss = self._cv_loss(X, y, k, folds, scales)
             monitored = train_loss if val_loss is None else val_loss
             # Strictly less, so a tie keeps the smaller k -- the cheaper model.
             if monitored < best_loss:
