@@ -182,6 +182,39 @@ with per-target `k`: the argmin sits on a surface flatter than its own fold nois
 particular `k`), and the Studio's attempt history lets a test-set score choose
 among attempts.
 
+Engineer-defined search space (2026-07-31): the **Tuning toggle** turns the
+hyperparameter form into a search space — a checkbox per searchable parameter, a
+range or choice subset each, and an explicit configuration count. The machinery
+needed almost nothing: `suggest_config` reads `spec.low`/`high`/`choices` and
+never consults the schema, so a **narrowed `HyperparamSpec` is already a search
+space** (`narrow()` in `core/hyperparams.py`, on `dataclasses.replace` because
+the schema instances are frozen module-level singletons). Ranges may only
+**narrow** the schema: `quick_tune` ends by passing its winner through
+`validate_hyperparams`, so a wider search could propose a configuration that then
+fails validation, and the bounds encode findings (`lr` is capped at 1e-2 because
+Adam went unstable above it). `search_specs(tier)` is now the *default* space
+(tier 1) and `searchable_specs(tier)` the full list the panel renders; `spec.tier`
+survives as the default tick, and "Extended search" is deleted — it was a coarse
+proxy for exactly that tick. **Two-line rows**, because a checkbox plus two number
+fields on one line forces `Learn.rate`/`W.decay` in a 258 px rail. Three ordering
+rules are load-bearing: `_on_tuned` closes the toggle **before** filling the form
+(while it is open the searched parameters carry range editors and the value
+fields do not exist); `_start_tuning` validates **before** entering the training
+state, so a rejected range leaves the dialog idle rather than wedged; and the
+engineer's ticks live in `_ticked`, not in the checkboxes, which the toggle
+deletes. A **closed toggle means the tier default**, the same thing
+`quick_tune(specs=None)` means — returning an empty tuple would ask the ladder to
+vary nothing. Configs is bounded 5..80: below five, every TPE draw is random
+startup (`TPE_STARTUP_TRIALS = 4`) and the search is a random search wearing a
+Bayesian label. **Bug fixed in passing:** `configs_for_rows()` had never run from
+the UI — `dialog.py` pinned `tune_configs` to the constant 12 and the worker only
+row-scaled when that value was falsy, so the documented 15/30/50/80 budget was
+dead from the day it was written. The Configs field defaults to it, which is why
+the Studio tests now set the field explicitly: an 80-row fixture would otherwise
+run 22 trials. `run_meta.json` records `search_space` and `configs` on a tuned
+attempt only. See
+`docs/superpowers/specs/2026-07-31-tuning-search-space-design.md`.
+
 ## What AutoFork Is
 
 Desktop **analysis and recommendation** app (PySide6) for a front-fork durability
