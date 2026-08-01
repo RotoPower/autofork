@@ -546,7 +546,19 @@ class ModelPanel(QWidget):
 
     @staticmethod
     def _format(spec, value) -> str:
-        return str(int(value)) if spec.kind == "int" else f"{float(value):g}"
+        """Shortest text that reads back as the same float.
+
+        `:g` rounds to six significant digits, which is fine for a schema
+        default but not for a searched value: `set_values` fills the form with
+        the winner, so `0.3867228849117747` became `0.386723` and Train fitted
+        a configuration the search never scored. `repr` is the shortest
+        round-tripping form, and a whole number drops its `.0` so the ordinary
+        defaults still read as `32`, not `32.0`.
+        """
+        number = float(value)
+        if spec.kind == "int" or number.is_integer():
+            return str(int(number))
+        return repr(number)
 
     def _on_tier_changed(self) -> None:
         self._build_form()

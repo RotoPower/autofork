@@ -368,3 +368,55 @@ def test_a_manual_attempt_records_no_space(studio):
     train_once(studio)
     assert studio.last_attempt_record.search_space is None
     assert studio.last_attempt_record.configs is None
+
+
+def test_a_pcr_search_runs_from_the_studio(qtbot):
+    """The whole path: toggle open, search, winner in the value editors."""
+    dialog = TrainingStudioDialog()
+    qtbot.addWidget(dialog)
+    dialog.set_matrix(fake_matrix(), seed=42)
+    assert dialog.model_panel.tier == "pcr"
+
+    dialog.model_panel.set_tuning(True)
+    # Explicit, so an 80-row fixture does not run the row-scaled budget.
+    dialog.model_panel.configs_edit.setText("5")
+    dialog._start_tuning(direct=True)
+
+    result = dialog.last_tuning_result
+    assert result is not None
+    assert result.tier == "pcr"
+    assert len(result.trials) == 5
+    # The toggle closes and the winner lands in ordinary value editors.
+    assert dialog.model_panel.tuning is False
+    assert dialog.model_panel.values() == result.hyperparams
+    dialog.shutdown()
+
+
+def test_the_search_summary_counts_configurations_not_epochs(qtbot):
+    dialog = TrainingStudioDialog()
+    qtbot.addWidget(dialog)
+    dialog.set_matrix(fake_matrix(), seed=42)
+    dialog.model_panel.set_tuning(True)
+    dialog.model_panel.configs_edit.setText("5")
+    dialog._start_tuning(direct=True)
+
+    summary = dialog.tune_status.text()
+    assert "5 configs" in summary
+    assert "epochs" not in summary
+    dialog.shutdown()
+
+
+def test_a_pinned_head_survives_the_search(qtbot):
+    """Set but not ticked: fixed_values must reach the winner."""
+    dialog = TrainingStudioDialog()
+    qtbot.addWidget(dialog)
+    dialog.set_matrix(fake_matrix(), seed=42)
+    dialog.model_panel.set_tuning(True)
+    dialog.model_panel.configs_edit.setText("5")
+    dialog.model_panel.search_checks["head"].setChecked(False)
+    editor = dialog.model_panel.editors["head"]
+    editor.setCurrentIndex(editor.findData("ridge"))
+    dialog._start_tuning(direct=True)
+
+    assert dialog.last_tuning_result.hyperparams["head"] == "ridge"
+    dialog.shutdown()

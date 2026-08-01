@@ -21,7 +21,9 @@ from PySide6.QtWidgets import (
 from autofork.core.hyperparams import (
     HyperparamError,
     is_iterative,
+    is_searchable,
     progress_unit,
+    search_unit,
     suggest_next,
 )
 from autofork.core.training import AttemptRecord
@@ -50,7 +52,7 @@ def _badge(text: str) -> QLabel:
 
 class TrainingStudioDialog(QDialog):
     request_train = Signal(object, str, int, object)
-    request_tune = Signal(object, str, int, int, object)
+    request_tune = Signal(object, str, int, int, object, object)
     request_probe = Signal(object, str, int)
     model_accepted = Signal(object)  # TrainingOutcome
 
@@ -234,10 +236,10 @@ class TrainingStudioDialog(QDialog):
         self._maybe_probe()
 
     def _maybe_probe(self) -> None:
-        """Measure seconds-per-epoch once per matrix, on the worker thread."""
+        """Measure the cost of one search unit once per matrix, off-thread."""
         if self._matrix is None or self._probed or not self.thread.isRunning():
             return
-        if not is_iterative(self.model_panel.tier):
+        if not is_searchable(self.model_panel.tier):
             return
         self._probed = True
         self.request_probe.emit(self._matrix, self.model_panel.tier, self._seed)
@@ -308,17 +310,22 @@ class TrainingStudioDialog(QDialog):
             self.model_panel.set_error(exc.field, str(exc))
             return
         n_configs = self.model_panel.configs
+        # Read before the form is disabled, and forwarded so a parameter the
+        # engineer set but did not tick reaches the winner rather than being
+        # silently replaced by the schema default.
+        fixed = self.model_panel.fixed_values()
         self._set_training(True)
-        # No total yet: the ladder runs more trials than n_configs (12 -> 4 -> 2
-        # is 18), and the worker's first trial signal carries the real figure.
+        # No total yet: an iterative ladder runs more trials than n_configs
+        # (12 -> 4 -> 2 is 18), and the worker's first trial signal carries the
+        # real figure.
         self.tune_status.setText("Searching · starting…")
         if direct:
-            self.worker.tune(self._matrix, tier, self._seed, n_configs, specs)
+            self.worker.tune(self._matrix, tier, self._seed, n_configs, specs, fixed)
         else:
             if not self.thread.isRunning():
                 self.thread.start()
             self.request_tune.emit(
-                self._matrix, tier, self._seed, n_configs, specs
+                self._matrix, tier, self._seed, n_configs, specs, fixed
             )
 
     def _on_stop(self) -> None:
@@ -388,11 +395,13 @@ class TrainingStudioDialog(QDialog):
         self.model_panel.set_values(result.hyperparams)
         self._next_source = "tuned"
         ending = "stopped early" if result.cancelled else "done"
+        # A closed-form search spends whole configurations, not epochs.
+        unit = search_unit(result.tier)
         # The top configurations, not just the winner: a winning loss says
         # nothing without the runners-up beside it to show the spread.
         lines = [
             f"Search {ending} · {len(result.trials)} trials · "
-            f"{result.units_run} epochs · press Train to use it",
+            f"{result.units_run} {unit}s · press Train to use it",
             "Best configurations:",
         ]
         lines += [

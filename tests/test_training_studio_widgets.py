@@ -842,3 +842,20 @@ def test_an_engineers_tick_survives_closing_and_reopening_the_toggle(qtbot):
     panel.set_tuning(False)
     panel.set_tuning(True)
     assert panel.search_checks["weight_decay"].isChecked()
+
+
+def test_a_searched_value_survives_the_round_trip_into_the_form(qtbot):
+    """`:g` rounded to six digits, so Train fitted a configuration the search
+    never scored."""
+    panel = ModelPanel()
+    qtbot.addWidget(panel)
+    panel.set_values({"alpha": 0.3867228849117747})
+    assert panel.values()["alpha"] == 0.3867228849117747
+
+
+def test_a_whole_number_default_still_reads_without_its_decimal(qtbot):
+    panel = ModelPanel()
+    qtbot.addWidget(panel)
+    panel.set_tier("hybrid-mlp-cnn")
+    assert panel.editors["epochs"].text() == "200"
+    assert panel.editors["batch_size"].currentText() == "32"
