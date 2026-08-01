@@ -181,6 +181,34 @@ def is_iterative(tier: str) -> bool:
     return tier in TIER_ROLES
 
 
+# Tiers with a hyperparameter space worth varying. An explicit table rather than
+# "searchable_specs is non-empty", which would be circular — searchable_specs
+# guards on this predicate. Both tiers qualify today; the set exists so a future
+# single-parameter tier can opt out without the predicate lying about why.
+SEARCHABLE_TIERS = frozenset({PCR_TIER, HYBRID_TIER})
+
+
+def is_searchable(tier: str) -> bool:
+    """True when a search has something to vary on this tier.
+
+    Deliberately not the same question as `is_iterative`. PCR has a space but no
+    epoch loop; the two properties were one predicate only while the closed-form
+    tier had a single hyperparameter its own fit already swept.
+    """
+    specs_for(tier)
+    return tier in SEARCHABLE_TIERS
+
+
+def search_unit(tier: str) -> str:
+    """The resource one search trial spends — the word the Studio reports in.
+
+    An iterative tier spends epochs on a successive-halving ladder; a closed-form
+    tier spends one whole configuration per trial, so the budget is counted in
+    configurations.
+    """
+    return "epoch" if is_iterative(tier) else "config"
+
+
 def progress_unit(tier: str) -> str:
     """The word for one reported step — the chart's x-axis and the verdict line."""
     return "epoch" if is_iterative(tier) else "component"

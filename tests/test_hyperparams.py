@@ -307,3 +307,25 @@ def test_searchable_specs_include_tier_two():
 def test_searchable_specs_reject_a_closed_form_tier():
     with pytest.raises(ValueError):
         searchable_specs("pcr")
+
+
+def test_is_searchable_covers_both_tiers_today():
+    """Searchable and iterative are different properties: PCR has a space to
+    vary but no epoch loop."""
+    from autofork.core.hyperparams import is_iterative, is_searchable
+
+    assert is_searchable("pcr") is True
+    assert is_searchable("hybrid-mlp-cnn") is True
+    assert is_iterative("pcr") is False
+    with pytest.raises(ValueError):
+        is_searchable("nope")
+
+
+def test_search_unit_names_what_one_trial_spends():
+    """A closed-form tier spends configurations; an iterative one spends epochs."""
+    from autofork.core.hyperparams import search_unit
+
+    assert search_unit("hybrid-mlp-cnn") == "epoch"
+    assert search_unit("pcr") == "config"
+    with pytest.raises(ValueError):
+        search_unit("nope")
