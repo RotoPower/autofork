@@ -374,3 +374,40 @@ def test_search_unit_names_what_one_trial_spends():
     assert search_unit("pcr") == "config"
     with pytest.raises(ValueError):
         search_unit("nope")
+
+
+def test_the_polynomial_expansion_widens_the_parameter_count():
+    from autofork.core.hyperparams import n_params
+
+    # Degree 2 expands 10 channels to 10 + 10*11/2 = 65 terms.
+    # 65 loadings per component, 2 coefficients per component, 2 intercepts.
+    assert n_params("pcr", {"n_components": 10, "poly_degree": 2}) == 672
+    assert n_params("pcr", {"n_components": 1, "poly_degree": 2}) == 69
+
+
+def test_a_kernel_head_is_counted_in_training_rows():
+    """A kernel model carries one dual coefficient per training row, so its
+    complexity scales with the data rather than the features."""
+    from autofork.core.hyperparams import n_params
+
+    kernel = {"n_components": 4, "head": "kernel-ridge"}
+    assert n_params("pcr", kernel, n_train=62) == 62
+    assert n_params("pcr", kernel, n_train=500) == 500
+
+
+def test_a_kernel_head_without_a_row_count_falls_back_to_the_linear_count():
+    """budget_applies calls n_params with no rows. Reporting a made-up number
+    would be worse than reporting the feature-side count."""
+    from autofork.core.hyperparams import n_params
+
+    kernel = {"n_components": 4, "head": "kernel-ridge"}
+    assert n_params("pcr", kernel) == n_params("pcr", {"n_components": 4})
+
+
+def test_the_default_configuration_still_counts_as_it_did():
+    """The advisory must not start firing on a model that never tripped it."""
+    from autofork.core.hyperparams import n_params
+
+    assert n_params("pcr", {"n_components": 3}) == 38
+    assert n_params("pcr", {"n_components": 10}) == 122
+    assert n_params("pcr", {"n_components": "auto"}) == 122

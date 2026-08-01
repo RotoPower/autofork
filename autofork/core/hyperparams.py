@@ -142,23 +142,48 @@ _N_OUTPUTS = 2
 
 _hybrid_param_count: int | None = None
 
+# Largest k any search or sweep considers; mirrors model_pcr.MAX_COMPONENTS.
+# Duplicated rather than imported, for the reason search_exclude exists: the
+# schema module stays free of model imports. The literal "auto" below is
+# duplicated from model_pcr.AUTO on the same grounds, and already was.
+MAX_COMPONENTS = 10
 
-def n_params(tier: str, hyperparams: dict) -> int:
+
+def _expanded_features(poly_degree: int, n_features: int = _N_INPUTS) -> int:
+    """Feature count after PolynomialFeatures(degree, include_bias=False).
+
+    Degree 2 adds every square and every pairwise product: n(n+1)/2 terms on top
+    of the n originals, so 10 channels become 65.
+    """
+    if int(poly_degree) <= 1:
+        return n_features
+    return n_features + n_features * (n_features + 1) // 2
+
+
+def n_params(tier: str, hyperparams: dict, n_train: int | None = None) -> int:
     """Trainable parameter count for a configuration.
 
-    For PCR it is the PCA loadings plus the regression coefficients and
-    intercepts, so it varies with `n_components`; for the hybrid tier `_Net` is
-    a fixed architecture, so the count is constant and the hyperparameters are
-    ignored. The hybrid number is read from `_Net` itself, not hard-coded, so it
-    cannot drift out of sync with the architecture.
+    For PCR it is the PCA loadings plus the head's coefficients and intercepts,
+    so it varies with `n_components` and the polynomial degree -- except for the
+    kernel head, whose complexity is one dual coefficient per training row.
+    For the hybrid tier `_Net` is a fixed architecture, so the count is constant
+    and the hyperparameters are ignored. The hybrid number is read from `_Net`
+    itself, not hard-coded, so it cannot drift out of sync.
+
+    `n_train` is optional because `budget_applies` asks the question with no data
+    in hand. Without it a kernel head reports the feature-side count, which is
+    wrong in kind but honest in magnitude -- better than inventing a row count.
     """
     if tier == PCR_TIER:
         merged = validate_hyperparams(tier, hyperparams)
+        if merged["head"] == "kernel-ridge" and n_train is not None:
+            return int(n_train)
+        n_features = _expanded_features(merged["poly_degree"])
         components = merged["n_components"]
         # "auto" is reported at the worst case the sweep can reach, so the
         # advisory never understates the model it might end up fitting.
-        k = _N_INPUTS if components == "auto" else int(components)
-        return _N_INPUTS * k + k * _N_OUTPUTS + _N_OUTPUTS
+        k = MAX_COMPONENTS if components == "auto" else int(components)
+        return n_features * k + k * _N_OUTPUTS + _N_OUTPUTS
 
     if tier == HYBRID_TIER:
         global _hybrid_param_count
