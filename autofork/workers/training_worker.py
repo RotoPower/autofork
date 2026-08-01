@@ -15,10 +15,12 @@ from autofork.core.hyperparams import (
     TIER_ROLES,
     HyperparamError,
     is_iterative,
+    is_searchable,
     progress_unit,
     validate_hyperparams,
 )
 from autofork.core.model import make_regressor, split_matrix
+from autofork.core.model_pcr import component_ceiling
 from autofork.core.training import (
     ConvergenceVerdict,
     TrainingOutcome,
@@ -70,17 +72,18 @@ class TrainingWorker(QObject):
             return None
         return split_matrix(df, seed=seed)
 
-    @Slot(object, str, int, int, object)
+    @Slot(object, str, int, int, object, object)
     def tune(
-        self, df, tier: str, seed: int, n_configs: int = 0, specs=None,
+        self, df, tier: str, seed: int, n_configs: int = 0, specs=None, fixed=None,
     ) -> None:
-        """Run the search ladder, streaming one signal per trial.
+        """Run the search, streaming one signal per trial.
 
         `n_configs=0` means "scale to the matrix" — the default the app uses.
-        Tests pass an explicit small value to keep the ladder short.
+        Tests pass an explicit small value to keep the search short.
 
         `specs=None` means the tier's default space; the Studio passes the
-        engineer's narrowed specs instead.
+        engineer's narrowed specs instead. `fixed` carries the parameters they
+        set but did not tick, so a manual setting survives the search.
         """
         try:
             self._cancel.clear()
@@ -102,6 +105,7 @@ class TrainingWorker(QObject):
                 should_stop=self._cancel.is_set,
                 specs=specs,
                 n_train=len(X_train),
+                fixed=fixed,
             )
             self.tuned.emit(result)
         except Exception as exc:  # noqa: BLE001 - report, never crash the UI
@@ -111,28 +115,43 @@ class TrainingWorker(QObject):
     def probe_rate(self, df, tier: str, seed: int) -> None:
         """Time a short fit so the cost estimate has a rate before attempt one.
 
+        The unit follows the tier. An iterative tier is timed over PROBE_EPOCHS
+        epochs and reports seconds per epoch; a closed-form tier is timed over
+        one pinned-`k` fit — which includes its own cross-validation — and
+        reports seconds per configuration.
+
+        The closed-form probe uses the schema defaults with `k` pinned to the
+        ceiling, so it measures a mid-cost configuration. A kernel head or a
+        degree-2 expansion costs more, which makes the estimate a lower bound —
+        acceptable because a PCR search is sub-second on any realistic grid and
+        never reaches WARN_SECONDS.
+
         Stays silent on a matrix too small to train: the Studio probes as soon
         as it has a matrix, and "not enough rows yet" is an ordinary state
         there, not something worth a failure dialog.
         """
         try:
-            if not is_iterative(tier):
-                # Nothing to time: a closed-form tier has no per-epoch rate, and
-                # the Studio hides the cost estimate for it.
+            if not is_searchable(tier):
                 return
             if df is None or len(df) < MIN_ROWS:
                 return
             X_train, _, y_train, _ = split_matrix(df, seed=seed)
             history: list = []
-            model = make_regressor(
-                tier, seed=seed, **{TIER_ROLES[tier]["epochs"]: PROBE_EPOCHS}
-            )
+            if is_iterative(tier):
+                settings = {TIER_ROLES[tier]["epochs"]: PROBE_EPOCHS}
+            else:
+                settings = {"n_components": component_ceiling(len(X_train))}
+            model = make_regressor(tier, seed=seed, **settings)
             started = time.perf_counter()
             model.fit(
                 X_train, y_train,
                 on_epoch=lambda update: (history.append(update), True)[1],
             )
             elapsed = time.perf_counter() - started
+            if not is_iterative(tier):
+                # One whole configuration, however many components it reported.
+                self.rate.emit(elapsed)
+                return
             epochs = history[-1].epoch if history else PROBE_EPOCHS
             self.rate.emit(elapsed / max(1, epochs))
         except Exception as exc:  # noqa: BLE001

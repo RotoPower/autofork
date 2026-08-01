@@ -199,14 +199,16 @@ def test_ten_independent_channels_win_at_the_ceiling(qtbot):
     )
 
 
-def test_the_probe_skips_a_closed_form_tier(qtbot):
-    """There is no per-epoch rate to measure, and the estimate is hidden."""
+def test_the_worker_probes_a_rate_for_the_closed_form_tier(qtbot):
+    """PCR has no epochs, but it does have a per-configuration cost, and the
+    Studio needs one before the first search."""
     worker = TrainingWorker()
     rates, failures = [], []
     worker.rate.connect(rates.append)
     worker.failed.connect(lambda message, field: failures.append(message))
     worker.probe_rate(fake_matrix(), "pcr", 42)
-    assert rates == []
+    assert len(rates) == 1
+    assert rates[0] > 0.0
     assert failures == []
 
 
@@ -246,13 +248,13 @@ def test_the_slot_signature_survives_a_queued_connection(qtbot):
     from PySide6.QtCore import QObject, Signal
 
     class Emitter(QObject):
-        request = Signal(object, str, int, int, object)
+        request = Signal(object, str, int, int, object, object)
 
     worker = TrainingWorker()
     _, results, failures = collect_tuning(worker)
     emitter = Emitter()
     emitter.request.connect(worker.tune)
-    emitter.request.emit(fake_matrix(), "hybrid-mlp-cnn", 42, 2, _narrowed_lr())
+    emitter.request.emit(fake_matrix(), "hybrid-mlp-cnn", 42, 2, _narrowed_lr(), None)
     assert not failures
     assert len(results) == 1
     assert set(results[0].search_space) == {"lr"}
@@ -269,3 +271,29 @@ def test_a_zero_budget_scales_to_the_matrix(qtbot):
     worker.tune(fake_matrix(78), "hybrid-mlp-cnn", 42, 0, _narrowed_lr())
     assert not failures
     assert results[0].configs == 15
+
+
+def test_the_worker_tunes_the_closed_form_tier(qtbot):
+    from autofork.core.hyperparams import validate_hyperparams
+
+    worker = TrainingWorker()
+    _, results, failures = collect_tuning(worker)
+    worker.tune(fake_matrix(), "pcr", 42, 5, None, None)
+    assert not failures
+    assert len(results) == 1
+    result = results[0]
+    assert result.tier == "pcr"
+    assert len(result.trials) == 5
+    assert validate_hyperparams("pcr", result.hyperparams) == result.hyperparams
+
+
+def test_the_worker_forwards_fixed_values_to_the_search(qtbot):
+    """A parameter the engineer set but did not tick must survive the search."""
+    from autofork.core.hyperparams import searchable_specs
+
+    specs = tuple(s for s in searchable_specs("pcr") if s.name == "alpha")
+    worker = TrainingWorker()
+    _, results, failures = collect_tuning(worker)
+    worker.tune(fake_matrix(), "pcr", 42, 5, specs, {"head": "ridge"})
+    assert not failures
+    assert results[0].hyperparams["head"] == "ridge"
