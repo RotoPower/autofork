@@ -94,6 +94,19 @@ serves two consumers:
 In tuning mode the **tick** is what greys, not the range editors, so a dead
 dimension cannot be searched.
 
+**When the parent is itself searched**, the dependent parameter cannot be
+greyed — some configurations will call for it and some will not — so the tick
+stays live and `suggest_config` decides per trial. When the parent is *not*
+searched, the panel resolves it against the parent's fixed value: with `head`
+pinned to `linear`, the `alpha` tick greys off. Both cases reduce to one rule —
+**a dependent parameter is offered whenever any reachable parent value calls for
+it** — and `suggest_config` is the single place that decides per-configuration.
+
+**Epoch-parameter exclusion.** `searchable_specs` and `search_specs` currently
+drop the epoch parameter via `TIER_ROLES[tier]["epochs"]`, which would raise a
+`KeyError` for PCR. Both look the key up only when `is_iterative(tier)` and
+exclude nothing otherwise: a closed-form tier has no epoch parameter to drop.
+
 ### `whiten` is a documented no-op for the linear head
 
 Whitening is a linear reparametrisation of the PCA scores, and
@@ -175,8 +188,15 @@ actually meant:
 | Cost probe unit, `suggest_next`, `progress_unit` | `is_iterative` — unchanged |
 
 `is_iterative` keeps its exact current definition (`tier in TIER_ROLES`) and its
-exact current meaning: *this tier trains by epochs*. `is_searchable(tier)`
-returns True when the tier has a space worth varying — both tiers, today.
+exact current meaning: *this tier trains by epochs*.
+
+`is_searchable(tier)` is defined as membership in an explicit
+`SEARCHABLE_TIERS = frozenset({PCR_TIER, HYBRID_TIER})`, validating the tier
+through `specs_for` first so an unknown one raises as it does everywhere else.
+An explicit table rather than deriving it from `searchable_specs` being
+non-empty, which would be circular — `searchable_specs` guards on this
+predicate. Both tiers are searchable today; the set exists so a future
+single-parameter tier can opt out without the predicate lying about why.
 
 `CLOSED_FORM_NOTE` in `model_panel.py` is **deleted**. It said PCR sweeps all
 components on every train so no search is needed, which is no longer true.
