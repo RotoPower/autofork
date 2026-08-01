@@ -19,6 +19,7 @@ import optuna
 from optuna.samplers import TPESampler
 
 from autofork.core.hyperparams import (
+    HYPERPARAM_SCHEMA,
     PARAMS_PER_ROW,
     TIER_ROLES,
     HyperparamSpec,
@@ -139,10 +140,48 @@ def make_study(seed: int) -> optuna.Study:
     )
 
 
-def suggest_config(specs: tuple[HyperparamSpec, ...], trial: optuna.Trial) -> dict:
-    """Ask the sampler for one configuration of the given searched parameters."""
+def _default_of(name: str):
+    """The schema default for `name`, from whichever tier declares it.
+
+    Parameter names are unique across tiers today. A dependency resolved against
+    neither a searched value nor a form value falls back here, which is the same
+    thing `validate_hyperparams` would do with the key missing.
+    """
+    for specs in HYPERPARAM_SCHEMA.values():
+        for spec in specs:
+            if spec.name == name:
+                return spec.default
+    raise ValueError(f"unknown hyperparameter: {name!r}")
+
+
+def suggest_config(
+    specs: tuple[HyperparamSpec, ...],
+    trial: optuna.Trial,
+    fixed: dict | None = None,
+) -> dict:
+    """Ask the sampler for one configuration of the given searched parameters.
+
+    `fixed` carries the parameters the engineer set but did not tick, so a
+    dependency can be resolved against a parent that is not itself being
+    searched. It is read, never returned: the caller owns merging it back in.
+
+    A dependent parameter whose parent does not call for it is held at its
+    schema default rather than drawn. Sampling it anyway would make two models
+    that differ only in a value neither of them reads look like two distinct
+    trials to TPE, and on a 15-configuration budget that is a third of the
+    search spent on duplicates.
+    """
+    fixed = fixed or {}
     config: dict = {}
     for spec in specs:
+        if spec.depends_on is not None:
+            parent, wanted = spec.depends_on
+            # Declaration order guarantees a searched parent is already in
+            # `config`; otherwise it is a form value, or the schema default.
+            parent_value = config.get(parent, fixed.get(parent, _default_of(parent)))
+            if parent_value not in wanted:
+                config[spec.name] = spec.default
+                continue
         if spec.kind == "choice":
             # Optuna categoricals must be JSON primitives and several of ours
             # are tuples like (64, 32), so suggest the index and map it back.

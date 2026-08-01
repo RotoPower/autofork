@@ -383,3 +383,72 @@ def test_budget_filter_is_skipped_when_nothing_fits():
     from autofork.core.tuning import budget_applies
     assert budget_applies("hybrid-mlp-cnn", n_train=717) is False
     assert budget_applies("hybrid-mlp-cnn", n_train=718) is True
+
+
+def test_a_dependent_parameter_is_not_drawn_when_its_parent_says_no():
+    """A linear head ignores alpha, so drawing one would make two identical
+    models look like two distinct trials and burn a slot on each."""
+    specs = searchable_specs("pcr")
+    study = make_study(0)
+    seen_alpha = set()
+    for step in range(24):
+        trial = study.ask()
+        config = suggest_config(specs, trial)
+        if config["head"] == "linear":
+            # Held at the schema default, never sampled.
+            seen_alpha.add(config["alpha"])
+        study.tell(trial, float(step))
+    assert seen_alpha == {1e-3}
+
+
+def test_a_dependent_parameter_is_drawn_when_its_parent_calls_for_it():
+    specs = searchable_specs("pcr")
+    study = make_study(1)
+    drawn = []
+    for step in range(40):
+        trial = study.ask()
+        config = suggest_config(specs, trial)
+        if config["head"] == "kernel-ridge":
+            drawn.append(config["gamma"])
+        study.tell(trial, float(step))
+    assert drawn, "40 draws produced no kernel-ridge configuration"
+    assert len(set(drawn)) > 1
+
+
+def test_a_fixed_parent_decides_a_dependent_that_is_searched_alone():
+    """head pinned to ridge in the form, only alpha ticked: alpha must be drawn
+    even though head is not in the space."""
+    specs = tuple(
+        spec for spec in searchable_specs("pcr") if spec.name == "alpha"
+    )
+    study = make_study(0)
+    drawn = set()
+    for step in range(8):
+        trial = study.ask()
+        drawn.add(suggest_config(specs, trial, fixed={"head": "ridge"})["alpha"])
+        study.tell(trial, float(step))
+    assert len(drawn) > 1
+
+
+def test_a_fixed_parent_can_also_switch_a_dependent_off():
+    specs = tuple(
+        spec for spec in searchable_specs("pcr") if spec.name == "alpha"
+    )
+    study = make_study(0)
+    trial = study.ask()
+    config = suggest_config(specs, trial, fixed={"head": "linear"})
+    assert config["alpha"] == 1e-3
+
+
+def test_a_parent_is_declared_before_its_dependents():
+    """suggest_config resolves a parent from the config it has built so far, so
+    declaration order is load-bearing, not cosmetic."""
+    from autofork.core.hyperparams import HYPERPARAM_SCHEMA
+
+    for specs in HYPERPARAM_SCHEMA.values():
+        position = {spec.name: index for index, spec in enumerate(specs)}
+        for spec in specs:
+            if spec.depends_on is None:
+                continue
+            parent, _ = spec.depends_on
+            assert position[parent] < position[spec.name], spec.name
