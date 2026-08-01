@@ -10,10 +10,12 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QFormLayout,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QPushButton,
+    QScrollArea,
     QVBoxLayout,
     QWidget,
 )
@@ -23,9 +25,10 @@ from autofork.core.hyperparams import (
     PARAMS_PER_ROW,
     HyperparamError,
     defaults_for,
-    is_iterative,
+    is_searchable,
     n_params,
     narrow,
+    search_unit,
     searchable_specs,
     specs_for,
     validate_hyperparams,
@@ -49,10 +52,6 @@ TIER_LABELS = {
     "pcr": "Principal Component Regression",
     "hybrid-mlp-cnn": "Hybrid MLP+CNN (PyTorch)",
 }
-
-# Shown where the cost estimate would be. A closed-form tier sweeps its own
-# settings on every train, so a search has nothing left to allocate.
-CLOSED_FORM_NOTE = "PCR sweeps all components on every train — no search needed."
 
 # Item padding the popup needs beyond the raw text width.
 _POPUP_PADDING_PX = 24
@@ -116,6 +115,15 @@ class ModelPanel(QWidget):
         self.form_host = QWidget()
         self.form = QFormLayout(self.form_host)
         self.form.setContentsMargins(0, 0, 0, 0)
+
+        # Seven two-line range rows do not fit a 280 px rail. The width is fixed
+        # by the attempt table beside it, so the height is what has to give.
+        self.form_scroll = QScrollArea()
+        self.form_scroll.setWidget(self.form_host)
+        self.form_scroll.setWidgetResizable(True)
+        self.form_scroll.setFrameShape(QFrame.NoFrame)
+        self.form_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.form_scroll.setMaximumHeight(460)
 
         self.error_label = QLabel("")
         self.error_label.setWordWrap(True)
@@ -183,7 +191,7 @@ class ModelPanel(QWidget):
         layout.addWidget(model_label)
         layout.addWidget(self.tier_combo)
         layout.addWidget(hp_header)
-        layout.addWidget(self.form_host)
+        layout.addWidget(self.form_scroll)
         layout.addWidget(self.configs_row)
         layout.addWidget(self.btn_tune)
         layout.addWidget(self.estimate_label)
@@ -218,14 +226,31 @@ class ModelPanel(QWidget):
 
     @property
     def can_search(self) -> bool:
-        """False when the toggle is open but nothing is ticked.
+        """False when the toggle is open but there is nothing to vary.
 
-        There is no search to run then, and a disabled button that says why
-        beats an error dialog after the click.
+        Either nothing is ticked, or a ticked choice parameter has every value
+        unselected. A disabled button that says why beats an error dialog after
+        the click — and PCR is choice-heavy, four of its seven.
         """
         if not self.tuning:
             return True
-        return any(check.isChecked() for check in self.search_checks.values())
+        live = [
+            spec for spec in searchable_specs(self.tier)
+            if self._is_searched(spec.name)
+        ]
+        if not live:
+            return False
+        for spec in live:
+            if spec.kind == "choice" and not any(
+                box.isChecked() for _, box in self._choice_boxes[spec.name]
+            ):
+                return False
+        return True
+
+    def _is_searched(self, name: str) -> bool:
+        """Ticked and live — a greyed dependent tick is not a search dimension."""
+        check = self.search_checks.get(name)
+        return check is not None and check.isEnabled() and check.isChecked()
 
     def search_space(self) -> tuple | None:
         """The ticked parameters, narrowed to their editors. Raises (NFR-4).
@@ -249,7 +274,7 @@ class ModelPanel(QWidget):
 
         narrowed = []
         for spec in searchable_specs(self.tier):
-            if not self.search_checks[spec.name].isChecked():
+            if not self._is_searched(spec.name):
                 continue
             if spec.kind == "choice":
                 chosen = tuple(
@@ -267,6 +292,69 @@ class ModelPanel(QWidget):
                     )
                 )
         return tuple(narrowed)
+
+    def _refresh_dependencies(self) -> None:
+        """Grey what the current head does not call for.
+
+        Two cases, one rule: **a dependent parameter is offered whenever any
+        reachable parent value calls for it.** With the parent searched, some
+        configurations will call for it and some will not, so the tick stays live
+        and `suggest_config` decides per trial. With the parent fixed, the panel
+        resolves it against the value in the editor.
+        """
+        for spec in specs_for(self.tier):
+            if spec.depends_on is None:
+                continue
+            parent, wanted = spec.depends_on
+            parent_searched = (
+                parent in self.search_checks
+                and self.search_checks[parent].isChecked()
+            )
+            if parent_searched:
+                live = True
+            else:
+                editor = self.editors.get(parent)
+                live = editor is not None and editor.currentData() in wanted
+            check = self.search_checks.get(spec.name)
+            if check is not None:
+                check.setEnabled(live)
+            editor = self.editors.get(spec.name)
+            if editor is not None:
+                editor.setEnabled(live)
+
+    def fixed_values(self) -> dict:
+        """The parameters the engineer set but is not searching.
+
+        Passed to `quick_tune` so a manual setting survives the search: without
+        it the winner would carry the schema default for every unticked
+        parameter, silently discarding a pinned head.
+        """
+        values: dict = {}
+        for spec in specs_for(self.tier):
+            editor = self.editors.get(spec.name)
+            if editor is None:
+                # Being searched: it has a range editor, not a value editor.
+                continue
+            if spec.kind == "choice":
+                values[spec.name] = editor.currentData()
+            else:
+                try:
+                    values[spec.name] = float(editor.text().strip())
+                except ValueError:
+                    # A half-typed field is `values()`'s error to report.
+                    continue
+        return values
+
+    def _on_search_tick(self, name: str, state: bool) -> None:
+        """A tick swaps that parameter's second line, so the form is rebuilt.
+
+        The sender's name and new state are passed through because the rebuild
+        deletes the checkbox that is emitting: banking the live checkboxes alone
+        would read this one's *old* value back.
+        """
+        self._build_form(ticked=(name, state))
+        self._refresh_search_controls()
+        self._refresh_advisory()
 
     def _bound(self, spec, edge: str) -> float:
         field = f"{spec.name}_{edge}"
@@ -333,7 +421,7 @@ class ModelPanel(QWidget):
 
     def set_enabled_inputs(self, enabled: bool) -> None:
         self.tier_combo.setEnabled(enabled)
-        self.form_host.setEnabled(enabled)
+        self.form_scroll.setEnabled(enabled)
         # The toggle rebuilds the form, so leaving it live during a run would let
         # the engineer pull the editors out from under a working worker.
         self.tuning_check.setEnabled(enabled)
@@ -374,7 +462,7 @@ class ModelPanel(QWidget):
             self.advisory_label.setVisible(False)
             return
         try:
-            params = n_params(self.tier, self._current_values())
+            params = n_params(self.tier, self._current_values(), n_train=self._rows)
         except HyperparamError:
             # A half-typed field is the form's problem to report, not ours.
             self.advisory_label.setVisible(False)
@@ -415,34 +503,26 @@ class ModelPanel(QWidget):
         self.tier_combo.setToolTip(self.tier_combo.currentText())
 
     def _refresh_search_controls(self) -> None:
-        """Show the search controls only where a search has a budget to spend,
+        """Show the search controls only where a search has a space to vary,
         and only once the engineer has opened the toggle."""
-        iterative = is_iterative(self.tier)
-        searching = iterative and self.tuning
-        self.tuning_check.setVisible(iterative)
+        searchable = is_searchable(self.tier)
+        searching = searchable and self.tuning
+        self.tuning_check.setVisible(searchable)
         self.btn_tune.setVisible(searching)
         self.configs_row.setVisible(searching)
         self.btn_tune.setEnabled(self.can_search)
-        if iterative:
-            # Switching back has to repaint the estimate: the note replaced it,
-            # and _refresh_estimate refuses to run on a closed-form tier.
-            self._refresh_estimate()
-        else:
-            self._disarm()
-            self.estimate_label.setText(CLOSED_FORM_NOTE)
-            self.estimate_label.setStyleSheet(f"color:{COLORS['signal_blue']};")
+        self._refresh_estimate()
 
     def _refresh_estimate(self) -> None:
-        if not is_iterative(self.tier):
-            # The note owns this label on a closed-form tier; a rate measured
-            # under another tier must not repaint a cost estimate over it.
+        if not is_searchable(self.tier):
             return
+        unit = search_unit(self.tier)
         if self._rate is None:
             self.estimate_label.setText(f"{self.configs} configs · estimating…")
             self.estimate_label.setStyleSheet(f"color:{COLORS['signal_blue']};")
             return
-        seconds = estimate_seconds(self._rate, self.configs)
-        text = f"{self.configs} configs · ≈ {seconds:.0f} s"
+        seconds = estimate_seconds(self._rate, self.configs, self.tier)
+        text = f"{self.configs} configs · ≈ {seconds:.0f} s ({unit}s)"
         if seconds > WARN_SECONDS:
             # A warning that fires on a 12-second job trains engineers to
             # ignore it, so it only appears once the measured cost earns it.
@@ -455,7 +535,7 @@ class ModelPanel(QWidget):
     def _on_tune_clicked(self) -> None:
         long_run = (
             self._rate is not None
-            and estimate_seconds(self._rate, self.configs) > WARN_SECONDS
+            and estimate_seconds(self._rate, self.configs, self.tier) > WARN_SECONDS
         )
         if long_run and not self._armed:
             self._armed = True
@@ -476,7 +556,7 @@ class ModelPanel(QWidget):
         self._refresh_advisory()
         self.tier_changed.emit(self.tier)
 
-    def _build_form(self) -> None:
+    def _build_form(self, ticked: tuple[str, bool] | None = None) -> None:
         while self.form.count():
             item = self.form.takeAt(0)
             if item.widget() is not None:
@@ -488,48 +568,83 @@ class ModelPanel(QWidget):
         self._ticked.update(
             {name: check.isChecked() for name, check in self.search_checks.items()}
         )
+        if ticked is not None:
+            # The sender's own new state, bound at connect time. A tick rebuilds
+            # the form, so a caller still holding an earlier checkbox — a loop
+            # over `search_checks` — would have its change banked away above.
+            self._ticked[ticked[0]] = ticked[1]
         self.search_checks = {}
         self._choice_boxes = {}
 
-        searching = self.tuning and is_iterative(self.tier)
-        search_names = (
-            {spec.name for spec in searchable_specs(self.tier)} if searching else set()
+        searching = self.tuning and is_searchable(self.tier)
+        # Keyed by name, and the *searchable* form of each spec: `search_exclude`
+        # has already dropped the values a search cannot reach, so the choice
+        # boxes cannot offer one that `narrow` would then reject.
+        searched = (
+            {spec.name: spec for spec in searchable_specs(self.tier)}
+            if searching
+            else {}
         )
 
         defaults = defaults_for(self.tier)
         for spec in specs_for(self.tier):
-            if spec.name in search_names:
-                self._add_range_row(spec)
+            if spec.name in searched:
+                self._add_search_row(searched[spec.name], spec, defaults)
                 continue
-            if spec.kind == "choice":
-                editor = QComboBox()
-                for choice in spec.choices:
-                    editor.addItem(str(choice), choice)
-                editor.setCurrentIndex(list(spec.choices).index(spec.default))
-                # Choice editors are the ones the parameter count reads, so any
-                # of them changing invalidates the advisory.
-                editor.currentIndexChanged.connect(self._refresh_advisory)
-            else:
-                editor = QLineEdit(self._format(spec, defaults[spec.name]))
-            editor.setToolTip(spec.help)
-            self.editors[spec.name] = editor
-            self.form.addRow(spec.label, editor)
+            self.form.addRow(spec.label, self._add_value_editor(spec, defaults))
 
-    def _add_range_row(self, spec) -> None:
-        """Two rows per searched parameter: the tick, then the range beneath it.
+        # Last, so every editor and checkbox this method creates already exists.
+        self._refresh_dependencies()
+
+    def _add_value_editor(self, spec, defaults: dict):
+        """One editor holding one value — the form's ordinary row."""
+        if spec.kind == "choice":
+            editor = QComboBox()
+            for choice in spec.choices:
+                editor.addItem(str(choice), choice)
+            editor.setCurrentIndex(list(spec.choices).index(spec.default))
+            # Choice editors are the ones the parameter count reads, so any
+            # of them changing invalidates the advisory.
+            editor.currentIndexChanged.connect(self._refresh_advisory)
+            editor.currentIndexChanged.connect(self._refresh_dependencies)
+        else:
+            editor = QLineEdit(self._format(spec, defaults[spec.name]))
+        editor.setToolTip(spec.help)
+        self.editors[spec.name] = editor
+        return editor
+
+    def _add_search_row(self, spec, full, defaults: dict) -> None:
+        """Two rows per searchable parameter: the tick, then the row beneath it.
 
         Two lines rather than one because the rail affords ~258 px, and a
         checkbox plus two number fields on one line forces the label to
         abbreviate — which is the failure the tier-label fix already undid once.
+
+        Ticked, the second line is the range or the choice subset to search, so
+        it renders `spec` — the narrowed, searchable form. Unticked, it is an
+        ordinary value editor and renders `full`, the schema spec: a parameter
+        the engineer is not searching is one they may still pin to any of its
+        values, including one no search may reach.
         """
         check = QCheckBox(spec.label)
         # spec.tier is the default: 1 is searched, 2 is opt-in. An engineer's
         # own tick survives a rebuild, so toggling off and on is not destructive.
         check.setChecked(self._ticked.get(spec.name, spec.tier <= 1))
         check.setToolTip(spec.help)
-        check.toggled.connect(self._refresh_search_controls)
+        check.toggled.connect(
+            lambda state, name=spec.name: self._on_search_tick(name, state)
+        )
         self.search_checks[spec.name] = check
         self.form.addRow(check)
+
+        if not check.isChecked():
+            host = QWidget()
+            row = QHBoxLayout(host)
+            row.setContentsMargins(16, 0, 0, 0)
+            row.setSpacing(4)
+            row.addWidget(self._add_value_editor(full, defaults))
+            self.form.addRow(host)
+            return
 
         if spec.kind == "choice":
             host = QWidget()
@@ -540,6 +655,9 @@ class ModelPanel(QWidget):
             for choice in spec.choices:
                 box = QCheckBox(str(choice))
                 box.setChecked(True)
+                # Clearing the last one leaves the parameter no space at all,
+                # which is can_search's business.
+                box.toggled.connect(self._refresh_search_controls)
                 boxes.append((choice, box))
                 row.addWidget(box)
             row.addStretch(1)

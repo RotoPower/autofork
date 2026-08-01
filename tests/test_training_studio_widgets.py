@@ -526,34 +526,29 @@ def test_the_panel_starts_on_pcr_with_its_defaults(qtbot):
     assert panel.values()["n_components"] == "auto"
 
 
-def test_the_panel_hides_search_controls_on_a_closed_form_tier(qtbot):
-    from autofork.ui.widgets.training_studio.model_panel import CLOSED_FORM_NOTE
-
+def test_the_toggle_is_offered_on_the_default_tier(qtbot):
+    """PCR gained a space, so the toggle is no longer hidden for it."""
     panel = ModelPanel()
     qtbot.addWidget(panel)
-    assert panel.btn_tune.isHidden()
-    assert panel.tuning_check.isHidden()
-    assert panel.estimate_label.text() == CLOSED_FORM_NOTE
-
-    panel.set_tier("hybrid-mlp-cnn")
-    # The toggle appears, but the search controls stay hidden behind it.
+    assert panel.tier == "pcr"
     assert not panel.tuning_check.isHidden()
+    # Still behind the toggle, as on every tier.
     assert panel.btn_tune.isHidden()
-    assert panel.estimate_label.text() != CLOSED_FORM_NOTE
 
     panel.set_tuning(True)
     assert not panel.btn_tune.isHidden()
+    assert set(panel.search_checks) == {
+        "n_components", "head", "alpha", "gamma",
+        "scaler", "whiten", "poly_degree",
+    }
 
 
-def test_a_measured_rate_never_overwrites_the_closed_form_note(qtbot):
-    """set_rate arrives from whichever tier was probed; it must not repaint a
-    cost estimate onto a tier that has none."""
-    from autofork.ui.widgets.training_studio.model_panel import CLOSED_FORM_NOTE
-
+def test_a_measured_rate_paints_a_cost_estimate_on_the_default_tier(qtbot):
     panel = ModelPanel()
     qtbot.addWidget(panel)
     panel.set_rate(0.02)
-    assert panel.estimate_label.text() == CLOSED_FORM_NOTE
+    assert "config" in panel.estimate_label.text()
+    assert "s" in panel.estimate_label.text()
 
 
 def test_pcr_never_trips_the_parameter_advisory(qtbot):
@@ -647,12 +642,76 @@ def searching_panel(qtbot):
     return panel
 
 
-def test_a_closed_form_tier_offers_no_tuning_toggle(qtbot):
-    """PCR sweeps its one knob on every train, so there is nothing to search."""
+def test_the_tier_one_parameters_start_ticked(qtbot):
     panel = ModelPanel()
     qtbot.addWidget(panel)
-    panel.set_tier("pcr")
-    assert panel.tuning_check.isHidden()
+    panel.set_tuning(True)
+    ticked = {
+        name for name, check in panel.search_checks.items() if check.isChecked()
+    }
+    assert ticked == {"n_components", "head", "alpha"}
+
+
+def test_a_dependent_row_greys_when_its_head_does_not_call_for_it(qtbot):
+    panel = ModelPanel()
+    qtbot.addWidget(panel)
+    # Toggle off: head is a value editor, so alpha follows it directly.
+    assert panel.editors["head"].currentData() == "linear"
+    assert not panel.editors["alpha"].isEnabled()
+    assert not panel.editors["gamma"].isEnabled()
+
+    index = panel.editors["head"].findData("kernel-ridge")
+    panel.editors["head"].setCurrentIndex(index)
+    assert panel.editors["alpha"].isEnabled()
+    assert panel.editors["gamma"].isEnabled()
+
+    index = panel.editors["head"].findData("ridge")
+    panel.editors["head"].setCurrentIndex(index)
+    assert panel.editors["alpha"].isEnabled()
+    assert not panel.editors["gamma"].isEnabled()
+
+
+def test_a_dependent_tick_stays_live_while_its_parent_is_searched(qtbot):
+    """Some configurations will call for it and some will not, so the search
+    decides per trial -- the panel cannot."""
+    panel = ModelPanel()
+    qtbot.addWidget(panel)
+    panel.set_tuning(True)
+    assert panel.search_checks["head"].isChecked()
+    assert panel.search_checks["alpha"].isEnabled()
+
+    panel.search_checks["head"].setChecked(False)
+    # head is now a fixed value editor holding "linear", which ignores alpha.
+    assert not panel.search_checks["alpha"].isEnabled()
+
+
+def test_fixed_values_carry_only_what_is_not_being_searched(qtbot):
+    panel = ModelPanel()
+    qtbot.addWidget(panel)
+    panel.set_tuning(True)
+    fixed = panel.fixed_values()
+    assert set(fixed) == {"gamma", "scaler", "whiten", "poly_degree"}
+    assert fixed["scaler"] == "standard"
+
+
+def test_the_search_button_refuses_an_empty_choice_subset(qtbot):
+    """A ticked parameter with nothing selected has no space. A disabled button
+    that says why beats an error dialog after the click."""
+    panel = ModelPanel()
+    qtbot.addWidget(panel)
+    panel.set_tuning(True)
+    for _, box in panel._choice_boxes["n_components"]:
+        box.setChecked(False)
+    assert panel.can_search is False
+    assert panel.btn_tune.isEnabled() is False
+
+
+def test_the_form_scrolls_when_the_space_outgrows_the_rail(qtbot):
+    panel = ModelPanel()
+    qtbot.addWidget(panel)
+    panel.set_tuning(True)
+    assert panel.form_scroll.widget() is panel.form_host
+    assert panel.form_scroll.widgetResizable() is True
 
 
 def test_toggling_tuning_replaces_the_value_editors_with_ranges(qtbot):
