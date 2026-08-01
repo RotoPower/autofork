@@ -39,6 +39,20 @@ class HyperparamSpec:
     # Tier 3 parameters are not declared here at all -- they are constants in the
     # model classes -- so only 1 and 2 appear.
     tier: int = 1
+    # Choices offered manually but never to a search. `n_components="auto"` means
+    # "run the inner sweep", and an outer search pins k itself -- a configuration
+    # that drew the sentinel would silently re-choose k, so TPE would be told a
+    # score for a k it did not select. Declared here rather than inferred from a
+    # sentinel value, because `hyperparams.py` importing `model_pcr.AUTO` would
+    # invert the dependency direction the schema deliberately keeps.
+    search_exclude: tuple = ()
+    # (parent_name, values_that_call_for_this) -- the parameter is live only when
+    # the parent takes one of those values. `alpha` is meaningless for a linear
+    # head, `gamma` for anything but kernel ridge. One declaration serves two
+    # consumers: `suggest_config` skips the draw (so two configurations differing
+    # only in a dead `alpha` are not distinct trials burning two slots), and the
+    # manual form greys the row.
+    depends_on: tuple | None = None
 
 
 HYPERPARAM_SCHEMA: dict[str, tuple[HyperparamSpec, ...]] = {
@@ -46,8 +60,46 @@ HYPERPARAM_SCHEMA: dict[str, tuple[HyperparamSpec, ...]] = {
         HyperparamSpec(
             "n_components", "Components", "choice", "auto",
             choices=("auto", 1, 2, 3, 4, 5, 6, 7, 8, 9, 10),
+            search_exclude=("auto",),
             help="Principal components retained. 'auto' sweeps 1..N and keeps "
                  "the best; N is capped by the training rows.",
+        ),
+        HyperparamSpec(
+            "head", "Head", "choice", "linear",
+            choices=("linear", "ridge", "kernel-ridge"),
+            help="The regression fitted on the components. Kernel ridge is the "
+                 "only non-linear option.",
+        ),
+        HyperparamSpec(
+            "alpha", "Penalty", "log_float", 1e-3, low=1e-4, high=1e2,
+            depends_on=("head", ("ridge", "kernel-ridge")),
+            help="Ridge penalty. Ignored by the linear head.",
+        ),
+        HyperparamSpec(
+            "gamma", "Kernel width", "log_float", 0.1, low=1e-3, high=1e1,
+            depends_on=("head", ("kernel-ridge",)),
+            help="RBF kernel width. Only kernel ridge reads it.", tier=2,
+        ),
+        HyperparamSpec(
+            "scaler", "Scaler", "choice", "standard",
+            choices=("standard", "robust", "minmax"),
+            help="How the gauge readings are scaled before PCA ranks them.",
+            tier=2,
+        ),
+        HyperparamSpec(
+            "whiten", "Whiten", "choice", False,
+            choices=(False, True),
+            help="Rescale the components to unit variance. A no-op for the "
+                 "linear head; it bites only where there is a penalty or a "
+                 "distance.",
+            tier=2,
+        ),
+        HyperparamSpec(
+            "poly_degree", "Polynomial", "choice", 1,
+            choices=(1, 2),
+            help="Degree 2 adds squared and interaction terms before PCA -- the "
+                 "one knob that can move a linear head off its ceiling.",
+            tier=2,
         ),
     ),
     HYBRID_TIER: (

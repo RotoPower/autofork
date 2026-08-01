@@ -159,13 +159,58 @@ def test_every_iterative_tier_declares_its_lr_and_epoch_roles():
         assert TIER_ROLES[tier]["epochs"] in names
 
 
-def test_pcr_schema_has_exactly_one_hyperparameter():
-    specs = HYPERPARAM_SCHEMA["pcr"]
-    assert len(specs) == 1
-    assert specs[0].name == "n_components"
-    assert specs[0].kind == "choice"
-    assert specs[0].default == "auto"
-    assert specs[0].choices == ("auto", 1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
+def test_pcr_schema_offers_a_real_search_space():
+    """Seven parameters, so a search has something to vary beyond the component
+    count the inner sweep already finds for itself."""
+    specs = {spec.name: spec for spec in HYPERPARAM_SCHEMA["pcr"]}
+    assert set(specs) == {
+        "n_components", "head", "alpha", "gamma", "scaler", "whiten", "poly_degree",
+    }
+    assert specs["n_components"].choices == ("auto", 1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
+    # The sentinel means "run the inner sweep", which is exactly what an outer
+    # search must not do -- it pins k itself.
+    assert specs["n_components"].search_exclude == ("auto",)
+    assert specs["head"].choices == ("linear", "ridge", "kernel-ridge")
+    assert specs["alpha"].depends_on == ("head", ("ridge", "kernel-ridge"))
+    assert specs["gamma"].depends_on == ("head", ("kernel-ridge",))
+
+
+def test_pcr_defaults_reproduce_todays_model():
+    """An unmodified form is the previous fixed pipeline exactly."""
+    assert validate_hyperparams("pcr", {}) == {
+        "n_components": "auto",
+        "head": "linear",
+        "alpha": 1e-3,
+        "gamma": 0.1,
+        "scaler": "standard",
+        "whiten": False,
+        "poly_degree": 1,
+    }
+
+
+def test_an_old_run_meta_still_validates():
+    """A run recorded before the widening carries one key; the rest default."""
+    values = validate_hyperparams("pcr", {"n_components": 4})
+    assert values["n_components"] == 4
+    assert values["head"] == "linear"
+    assert values["poly_degree"] == 1
+
+
+def test_pcr_tier_one_parameters_are_the_ones_that_matter():
+    """Ticked by default: the component count, the head, and the head's penalty.
+    The rest are opt-in, so a default search spends its draws on three dimensions
+    rather than seven."""
+    specs = {spec.name: spec for spec in HYPERPARAM_SCHEMA["pcr"]}
+    assert {name for name, spec in specs.items() if spec.tier == 1} == {
+        "n_components", "head", "alpha",
+    }
+
+
+def test_the_hybrid_schema_declares_no_dependencies_or_exclusions():
+    """The new fields default to inert, so the iterative tier is unchanged."""
+    for spec in HYPERPARAM_SCHEMA["hybrid-mlp-cnn"]:
+        assert spec.search_exclude == ()
+        assert spec.depends_on is None
 
 
 def test_pcr_rejects_a_component_count_outside_its_choices():
