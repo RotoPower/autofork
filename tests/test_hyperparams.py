@@ -349,9 +349,11 @@ def test_searchable_specs_include_tier_two():
     assert "weight_decay" in names
 
 
-def test_searchable_specs_reject_a_closed_form_tier():
+def test_searchable_specs_reject_a_tier_with_no_space():
+    """PCR now has one. An unknown tier still raises, as everywhere else."""
+    assert searchable_specs("pcr")
     with pytest.raises(ValueError):
-        searchable_specs("pcr")
+        searchable_specs("nope")
 
 
 def test_is_searchable_covers_both_tiers_today():
@@ -411,3 +413,13 @@ def test_the_default_configuration_still_counts_as_it_did():
     assert n_params("pcr", {"n_components": 3}) == 38
     assert n_params("pcr", {"n_components": 10}) == 122
     assert n_params("pcr", {"n_components": "auto"}) == 122
+
+
+def test_narrow_refuses_an_excluded_choice():
+    """Even against the raw schema spec, where 'auto' is still in choices."""
+    from autofork.core.hyperparams import narrow
+
+    spec = {s.name: s for s in HYPERPARAM_SCHEMA["pcr"]}["n_components"]
+    with pytest.raises(HyperparamError) as excinfo:
+        narrow(spec, choices=("auto", 3))
+    assert excinfo.value.field == "n_components_choices"

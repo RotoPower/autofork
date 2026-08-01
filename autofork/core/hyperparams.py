@@ -313,6 +313,12 @@ def narrow(
             raise HyperparamError(
                 f"{spec.name}_choices", f"{spec.label}: choose at least one value"
             )
+        if any(value in spec.search_exclude for value in choices):
+            excluded = ", ".join(str(value) for value in spec.search_exclude)
+            raise HyperparamError(
+                f"{spec.name}_choices",
+                f"{spec.label} cannot be searched at: {excluded}",
+            )
         if any(value not in spec.choices for value in choices):
             allowed = ", ".join(str(choice) for choice in spec.choices)
             raise HyperparamError(
@@ -338,20 +344,32 @@ def narrow(
     return replace(spec, low=new_low, high=new_high)
 
 
+def _search_form(spec: HyperparamSpec) -> HyperparamSpec:
+    """`spec` with its search-excluded choices removed."""
+    if spec.kind == "choice" and spec.search_exclude:
+        return replace(
+            spec,
+            choices=tuple(
+                value for value in spec.choices if value not in spec.search_exclude
+            ),
+        )
+    return spec
+
+
 def searchable_specs(tier: str) -> tuple[HyperparamSpec, ...]:
     """Every parameter the panel may offer to search, in declaration order.
 
-    The epoch parameter is excluded: the successive-halving ladder sets it per
-    rung (25/50/100), so it is not the engineer's to vary. `spec.tier` is not
-    filtered here — it only decides whether a checkbox starts ticked.
+    The epoch parameter is excluded where one exists: the successive-halving
+    ladder sets it per rung (25/50/100), so it is not the engineer's to vary. A
+    closed-form tier has none to exclude. `spec.tier` is not filtered here — it
+    only decides whether a checkbox starts ticked.
     """
-    if not is_iterative(tier):
-        raise ValueError(
-            f"{tier!r} is closed-form: it sweeps its own settings on every fit, "
-            "so there is nothing for a search to vary"
-        )
-    epoch_key = TIER_ROLES[tier]["epochs"]
-    return tuple(spec for spec in specs_for(tier) if spec.name != epoch_key)
+    if not is_searchable(tier):
+        raise ValueError(f"{tier!r} has no hyperparameter space to search")
+    excluded = {TIER_ROLES[tier]["epochs"]} if is_iterative(tier) else set()
+    return tuple(
+        _search_form(spec) for spec in specs_for(tier) if spec.name not in excluded
+    )
 
 
 # Verdict -> adjustment. Values are (role, multiplier, label).

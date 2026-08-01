@@ -19,12 +19,13 @@ import optuna
 from optuna.samplers import TPESampler
 
 from autofork.core.hyperparams import (
-    HYPERPARAM_SCHEMA,
     PARAMS_PER_ROW,
     TIER_ROLES,
     HyperparamSpec,
     is_iterative,
+    is_searchable,
     n_params,
+    searchable_specs,
     validate_hyperparams,
 )
 from autofork.core.model import make_regressor
@@ -60,33 +61,26 @@ LADDER_DIVISORS = (1, 3, 6)
 # Above this estimate the Studio turns amber and asks for a second click.
 WARN_SECONDS = 60.0
 
-def _require_iterative(tier: str) -> None:
-    """A search needs an epoch budget to spend. Closed-form tiers have none."""
-    if not is_iterative(tier):
-        raise ValueError(
-            f"{tier!r} is closed-form: it sweeps its own settings on every fit, "
-            "so there is nothing for a search to allocate a budget to"
-        )
+def _require_searchable(tier: str) -> None:
+    """A search needs a space to vary."""
+    if not is_searchable(tier):
+        raise ValueError(f"{tier!r} has no hyperparameter space to search")
 
 
 def search_specs(tier: str) -> tuple[HyperparamSpec, ...]:
     """The **default** space: the tier-1 parameters, in declaration order.
 
     Two exclusions. The epoch parameter belongs to the ladder, which sets it per
-    rung. And tier-2 parameters start held at their defaults: on a budget of ~15
-    configurations, of which the first few are TPE's random startup, every extra
-    dimension thins the guided draws that remain.
+    rung — a closed-form tier has none. And tier-2 parameters start held at their
+    defaults: on a budget of ~15 configurations, of which the first few are TPE's
+    random startup, every extra dimension thins the guided draws that remain.
 
     This is only the default. The engineer ticks whichever parameters they want
     searched in the model panel, and `hyperparams.searchable_specs` is the full
     list that panel renders.
     """
-    _require_iterative(tier)
-    epoch_key = TIER_ROLES[tier]["epochs"]
-    return tuple(
-        spec for spec in HYPERPARAM_SCHEMA[tier]
-        if spec.name != epoch_key and spec.tier <= 1
-    )
+    _require_searchable(tier)
+    return tuple(spec for spec in searchable_specs(tier) if spec.tier <= 1)
 
 
 def space_to_dict(specs: tuple[HyperparamSpec, ...]) -> dict:
@@ -234,7 +228,7 @@ def quick_tune(
 
     Returns a proposal, never a model: the engineer still runs stage 3.
     """
-    _require_iterative(tier)
+    _require_searchable(tier)
     if n_configs < 1:
         raise ValueError("n_configs must be at least 1")
 

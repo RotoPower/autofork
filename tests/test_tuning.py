@@ -29,12 +29,10 @@ from autofork.core.tuning import (
 
 
 def searchable_tiers():
-    """The tiers a search can touch at all.
+    """The tiers a search can touch. Both, since PCR gained a space."""
+    from autofork.core.hyperparams import is_searchable
 
-    A closed-form tier declares no epoch budget, so `search_specs` refuses it by
-    design — these coverage assertions are about the tiers that have a space.
-    """
-    return [tier for tier in HYPERPARAM_SCHEMA if is_iterative(tier)]
+    return [tier for tier in HYPERPARAM_SCHEMA if is_searchable(tier)]
 
 
 def one_config(tier, seed=0):
@@ -68,8 +66,11 @@ def test_search_spaces_cover_every_searchable_tier():
 
 
 def test_the_epoch_parameter_is_never_searched():
-    """The ladder sets epochs per rung; searching that parameter would fight it."""
+    """The ladder sets epochs per rung; searching that parameter would fight it.
+    A closed-form tier has none to exclude."""
     for tier in searchable_tiers():
+        if not is_iterative(tier):
+            continue
         specs = searchable_specs(tier)
         assert TIER_ROLES[tier]["epochs"] not in {spec.name for spec in specs}
 
@@ -77,9 +78,11 @@ def test_the_epoch_parameter_is_never_searched():
 def test_search_space_is_the_rest_of_the_schema():
     """Everything the panel can offer is the schema minus the ladder's epoch."""
     for tier in searchable_tiers():
-        specs = HYPERPARAM_SCHEMA[tier]
+        excluded = {TIER_ROLES[tier]["epochs"]} if is_iterative(tier) else set()
         searched = {spec.name for spec in searchable_specs(tier)}
-        assert searched == {spec.name for spec in specs} - {TIER_ROLES[tier]["epochs"]}
+        assert searched == {
+            spec.name for spec in HYPERPARAM_SCHEMA[tier]
+        } - excluded
 
 
 def test_the_default_ladder_matches_the_spec_table():
@@ -150,16 +153,19 @@ def test_a_sampled_config_always_passes_validation():
             assert validate_hyperparams(tier, values) == values
 
 
-def test_a_closed_form_tier_cannot_be_searched():
-    """With the sweep inside every train there is nothing for a ladder to find,
-    and TIER_ROLES has no epoch key to spend a budget on."""
-    from autofork.core.tuning import quick_tune, search_specs
+def test_the_auto_sentinel_never_reaches_a_search_space():
+    """A configuration that drew 'auto' would re-run the inner sweep and hand
+    TPE a score for a k it did not choose."""
+    for specs in (searchable_specs("pcr"), search_specs("pcr")):
+        components = {spec.name: spec for spec in specs}["n_components"]
+        assert "auto" not in components.choices
+        assert components.choices == (1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
 
-    with pytest.raises(ValueError):
-        search_specs("pcr")
-    X, y = small_xy()
-    with pytest.raises(ValueError):
-        quick_tune("pcr", X, y, seed=42, n_configs=2)
+
+def test_the_pcr_default_space_is_its_tier_one_parameters():
+    assert {spec.name for spec in search_specs("pcr")} == {
+        "n_components", "head", "alpha",
+    }
 
 
 def test_the_estimate_scales_with_the_measured_rate():
