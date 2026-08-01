@@ -215,6 +215,63 @@ run 22 trials. `run_meta.json` records `search_space` and `configs` on a tuned
 attempt only. See
 `docs/superpowers/specs/2026-07-31-tuning-search-space-design.md`.
 
+PCR is tunable (2026-08-01): the default tier gained a real search space, so the
+Tuning toggle is no longer hidden on it. `PCRRegressor` is now a configurable
+pipeline — `[scaler] → [poly] → PCA(k, whiten) → [head]` — with seven
+hyperparameters whose **defaults reproduce the previous fixed pipeline exactly**,
+so a `run_meta.json` written before this change reloads as the same model.
+`head` is the point: `CLAUDE.md` already recorded that k=10 scores no better
+than k=2, so the limit was the linear head, not PCA truncation, and
+`kernel-ridge` plus `poly_degree=2` are the two knobs that can move it.
+**Measured:** angle MAE 15.31° → 8.92° (0.58×) and load MAE 0.48 → 0.48 kN
+(0.99×) across five seeds on the default grid. `poly_degree=2` won at every
+seed; the head did not settle (linear ×2, ridge ×2, kernel-ridge ×1), which is
+the flat-surface finding again and the reason no test pins a winner.
+
+Two `HyperparamSpec` fields carry it. `search_exclude=("auto",)` keeps the sweep
+sentinel out of every search space — a configuration drawing `"auto"` would
+re-run the inner sweep and hand TPE a score for a `k` it did not choose.
+`depends_on=("head", (...))` declares that `alpha` and `gamma` belong to
+specific heads: `suggest_config` holds them at their defaults otherwise, because
+two models differing only in a value neither reads are not two trials, and on a
+15-configuration budget that is a third of the search spent on duplicates. **The
+parent must be declared before its dependent** — `suggest_config` resolves the
+parent from the config it has built so far, and a test pins that ordering.
+
+`is_iterative` no longer means "searchable". It keeps its exact definition
+(`tier in TIER_ROLES`, i.e. trains by epochs) and still gates the cost probe's
+unit, `suggest_next` and `progress_unit`; a new `is_searchable` gates the
+toggle, `searchable_specs`, `search_specs` and `quick_tune`. **`searchable_specs`
+used to raise for PCR** — it looked up `TIER_ROLES[tier]["epochs"]`
+unconditionally — which is why the toggle could not simply be un-hidden.
+
+`quick_tune` runs **one flat TPE rung** for a closed-form tier rather than the
+25/50/100 ladder. The trial body needed no change: with `n_components` pinned,
+one `PCRRegressor.fit()` reports the grouped-CV scaled MSE it selects on, so
+**one fit is one cross-validated configuration score** and search and fit rank
+models by the same yardstick. Halving would buy no wall clock over millisecond
+fits while promoting on a fold score the 2026-07-30 audit measured as too noisy
+to rank on. `TuningResult.epoch_units` is now `units_run`, with
+`search_unit(tier)` naming it; `TrialRecord.epochs*` stay and carry 0.
+
+`quick_tune` gained `fixed`: the parameters the engineer set but did not tick,
+merged under the winner before validation. Without it a pinned `head = ridge`
+came back as the schema default — a latent loss on the hybrid tier too, fixed
+here. The parameter ceiling **goes live for the first time** on this tier
+(`budget_applies("pcr", 62)` is True: 122 params against a 620 ceiling), and
+prunes exactly the `poly_degree=2` at `k=10` corner at 672.
+
+`MAX_COMPONENTS = 10` names the sweep cap that used to hide inside
+`N_FEATURES`. `component_ceiling` deliberately does **not** follow the
+polynomial expansion to 65 features: that would make the sweep six times longer
+for components the flat CV surface cannot rank. In the panel, the form now sits
+in a `QScrollArea` — seven two-line range rows do not fit a 280 px rail, and the
+width is fixed by the attempt table beside it, so the height is what gives. An
+unticked searchable parameter keeps an ordinary value editor beneath its tick,
+which is what makes `fixed_values()` readable at all. `CLOSED_FORM_NOTE` is
+deleted; it said no search was needed. See
+`docs/superpowers/specs/2026-08-01-pcr-hyperparameter-tuning-design.md`.
+
 ## What AutoFork Is
 
 Desktop **analysis and recommendation** app (PySide6) for a front-fork durability
@@ -257,7 +314,7 @@ autofork/
 │   ├── strain.py        # F3.2: generate_strain() stub — SEAM #1 + target validation
 │   ├── matrix.py        # F3.1/3.3: sweep grid → DataFrame (index,angle,load,SG1..SG10)
 │   ├── model.py         # F3.4: Regressor protocol + split_matrix + tier registry/make_regressor — SEAM #2
-│   ├── model_pcr.py     # F3.4: PCRRegressor (StandardScaler→PCA→LinearRegression) — default tier
+│   ├── model_pcr.py     # F3.4: PCRRegressor ([scaler]→[poly]→PCA→[head]) — default tier
 │   ├── model_hybrid.py  # F3.4/M6: HybridMLPCNN (PyTorch) — CNN(2×5)+MLP → (angle,load)
 │   ├── training.py      # epoch contract (on_epoch), convergence verdict, baseline gate
 │   ├── hyperparams.py   # per-tier hyperparameter schema + validation (NFR-4)
@@ -292,7 +349,7 @@ autofork/
 - **`core/strain.generate_strain(angle, load, target, rng)`** — random stub now; real bench
   measurements later (M5). Locked signature; only its body changes on swap.
 - **`core/model.Regressor`** (fit/predict/save/load protocol) — two coexisting tiers behind
-  `make_regressor(tier, seed, **hp)`: `PCRRegressor` (StandardScaler → PCA → LinearRegression,
+  `make_regressor(tier, seed, **hp)`: `PCRRegressor` (`[scaler] → [poly] → PCA → [head]`,
   default) and `HybridMLPCNN` (PyTorch, M6 — implemented). Tier chosen per run via the Studio's
   model dropdown; recorded in `run_meta.model_tier`.
 

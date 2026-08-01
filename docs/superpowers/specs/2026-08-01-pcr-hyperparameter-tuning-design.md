@@ -119,8 +119,12 @@ honest statement is a docstring, not a dependency.
 
 ### Ripples in the arithmetic
 
-**`component_ceiling`** hard-codes `N_FEATURES = 10`. With `poly_degree=2` the
-expanded block is 65 features, so the ceiling takes the expanded count.
+**`component_ceiling`** hard-codes `N_FEATURES = 10`, which the implementation
+renames `MAX_COMPONENTS` to say what it is. It deliberately does **not** follow
+the expanded feature count: with `poly_degree=2` there are 65 features, and
+sweeping to 65 would make every closed-form fit six times longer for components
+the flat CV surface cannot rank. The cap binds first; the feature count does not
+reach it.
 
 **`n_params`** gains an optional `n_train` and a per-head branch:
 
@@ -137,6 +141,18 @@ configuration (k=1, linear, degree 1) costs 14. So `budget_applies` is **True
 for PCR** — the first tier for which it is — and `quick_tune`'s parameter filter
 goes live, pruning exactly the over-wide corner without any risk of the deadlock
 `budget_applies` exists to prevent.
+
+### `fixed` — non-searched values reach the search
+
+`depends_on` resolves `alpha` against the current `head`. When `head` is not
+itself searched, its value lives in the panel's editor, which `suggest_config`
+never sees — so an engineer who pins `head = ridge` and searches only `alpha`
+would get a winner recorded as `head = linear`.
+
+A `fixed` dict threads from `ModelPanel.fixed_values()` through the worker into
+`quick_tune`, which merges it under the winner before validation. This also
+fixes the same latent loss on the hybrid tier, where an unticked parameter has
+always been replaced by the schema default rather than the engineer's value.
 
 ### Accuracy: a hypothesis, not a promise
 
@@ -290,7 +306,10 @@ Core first, per TDD.
 **Model** (`tests/test_model_pcr.py`)
 - Every head / scaler / whiten / degree combination fits and predicts on the
   default grid.
-- `component_ceiling` respects the expanded feature count.
+- `component_ceiling` stays capped at `MAX_COMPONENTS = 10`. It deliberately
+  does **not** follow the expanded feature count: with `poly_degree=2` there
+  are 65 features, and following that would make the sweep six times longer
+  for components the flat CV surface cannot rank.
 - A pinned `k` above what the rows support still clamps rather than raises.
 
 **Tuning** (`tests/test_tuning.py`)
