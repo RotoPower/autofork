@@ -23,9 +23,15 @@ from pathlib import Path
 import joblib
 import numpy as np
 from sklearn.decomposition import PCA
-from sklearn.linear_model import LinearRegression
+from sklearn.kernel_ridge import KernelRidge
+from sklearn.linear_model import LinearRegression, Ridge
 from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import StandardScaler
+from sklearn.preprocessing import (
+    MinMaxScaler,
+    PolynomialFeatures,
+    RobustScaler,
+    StandardScaler,
+)
 
 from autofork.core.training import EpochCallback, EpochUpdate
 
@@ -39,15 +45,36 @@ CV_FOLDS = 5
 # Sentinel for "sweep the whole range and keep the best".
 AUTO = "auto"
 
+# Largest k the sweep considers, and the largest the schema offers. Named rather
+# than left implicit in N_FEATURES: the polynomial expansion raises the feature
+# count to 65, and the cap must not follow it -- k=10 is already full rank on the
+# unexpanded block and scores no better than k=2.
+MAX_COMPONENTS = 10
+
+HEAD_LINEAR = "linear"
+HEAD_RIDGE = "ridge"
+HEAD_KERNEL = "kernel-ridge"
+HEADS = (HEAD_LINEAR, HEAD_RIDGE, HEAD_KERNEL)
+
+SCALERS = {
+    "standard": StandardScaler,
+    "robust": RobustScaler,
+    "minmax": MinMaxScaler,
+}
+
 
 def component_ceiling(n_train: int) -> int:
-    """Most components PCA can extract from `n_train` rows.
+    """Most components the sweep will consider for `n_train` rows.
 
-    Bounded by both the feature count and the rank of the centred data; the
-    `- 1` is the degree of freedom mean-centring removes. Never returns 0, so a
+    Bounded by the rank of the centred data and by MAX_COMPONENTS; the `- 1` is
+    the degree of freedom mean-centring removes. Never returns 0, so a
     degenerate call still yields one fittable candidate.
+
+    Deliberately not bounded by the *expanded* feature count: with
+    `poly_degree=2` there are 65 features, and following that would make the
+    sweep six times longer for components the flat CV surface cannot rank.
     """
-    return max(1, min(int(n_train) - 1, N_FEATURES))
+    return max(1, min(int(n_train) - 1, MAX_COMPONENTS))
 
 
 def angle_folds(y, seed: int, n_folds: int = CV_FOLDS) -> list[np.ndarray]:
@@ -125,38 +152,87 @@ def scaled_mse(pred, y, scales) -> float:
 
 
 class PCRRegressor:
-    """Multi-output PCR: StandardScaler -> PCA(k) -> LinearRegression.
+    """Multi-output PCR: [scaler] -> [poly] -> PCA(k, whiten) -> [head].
 
     `n_components` is either AUTO (sweep 1..N_MAX, keep the best) or a pinned
     integer. A pinned value above what the rows support is clamped rather than
     rejected: the schema cannot know the row count, so a hard error would fire
     on a value the form itself offered.
+
+    Every other parameter defaults to what the fixed pipeline already did, so an
+    unmodified construction is the previous model exactly.
+
+    `whiten` is a documented no-op for the linear head: whitening is a linear
+    reparametrisation of the PCA scores, and LinearRegression is invariant to
+    it. It only bites where there is a penalty (ridge) or a distance (the RBF
+    kernel).
     """
 
-    def __init__(self, seed: int = 0, n_components=AUTO, **_) -> None:
+    def __init__(
+        self,
+        seed: int = 0,
+        n_components=AUTO,
+        head: str = HEAD_LINEAR,
+        alpha: float = 1e-3,
+        gamma: float = 0.1,
+        scaler: str = "standard",
+        whiten: bool = False,
+        poly_degree: int = 1,
+        **_,
+    ) -> None:
+        if head not in HEADS:
+            raise ValueError(f"unknown head: {head!r}")
+        if scaler not in SCALERS:
+            raise ValueError(f"unknown scaler: {scaler!r}")
         self.tier = PCR_TIER
         self.model_type = MODEL_TYPE
         self.seed = int(seed)
         self.n_components = n_components
+        self.head = head
+        self.alpha = float(alpha)
+        self.gamma = float(gamma)
+        self.scaler = scaler
+        self.whiten = bool(whiten)
+        self.poly_degree = int(poly_degree)
         self._pipe: Pipeline | None = None
         self.n_components_: int | None = None
         self.n_max_: int | None = None
         self.clamped_ = False
 
-    @staticmethod
-    def _pipeline(k: int) -> Pipeline:
+    def _head(self):
+        """The regression head. Ridge and kernel ridge share `alpha`; only the
+        kernel head reads `gamma`."""
+        if self.head == HEAD_RIDGE:
+            return Ridge(alpha=self.alpha)
+        if self.head == HEAD_KERNEL:
+            return KernelRidge(alpha=self.alpha, kernel="rbf", gamma=self.gamma)
+        return LinearRegression()
+
+    def _pipeline(self, k: int) -> Pipeline:
         """The scaler belongs inside, for two separate reasons.
 
         PCA ranks components by variance, so on unscaled gauges a single
         high-variance channel would own the first component. And inside the
         pipeline the scaler refits per fold, so validation statistics never
         leak into training.
+
+        The polynomial block is rescaled after expansion for the same
+        variance-ranking reason: squared terms carry a variance the linear ones
+        do not, so without it the quadratic block owns every early component.
         """
-        return Pipeline([
-            ("scaler", StandardScaler()),
-            ("pca", PCA(n_components=k)),
-            ("lr", LinearRegression()),
-        ])
+        steps = [("scaler", SCALERS[self.scaler]())]
+        if self.poly_degree > 1:
+            steps.append((
+                "poly",
+                PolynomialFeatures(degree=self.poly_degree, include_bias=False),
+            ))
+            steps.append(("poly_scaler", StandardScaler()))
+        steps.append((
+            "pca",
+            PCA(n_components=k, whiten=self.whiten, random_state=self.seed),
+        ))
+        steps.append(("head", self._head()))
+        return Pipeline(steps)
 
     def _cv_loss(self, X, y, k: int, folds, scales) -> float | None:
         if not folds:

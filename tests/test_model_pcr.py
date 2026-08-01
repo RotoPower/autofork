@@ -1,5 +1,6 @@
 """PCR tier — the component sweep replaces the epoch loop."""
 import numpy as np
+import pytest
 
 from autofork.core.envelope import Envelope
 from autofork.core.matrix import build_matrix
@@ -272,3 +273,79 @@ def test_unknown_keyword_hyperparameters_are_ignored():
     """make_regressor forwards whatever the schema holds; extras must not raise."""
     model = PCRRegressor(seed=1, epochs=5, lr=0.02)
     assert model.n_components == AUTO
+
+
+def test_the_defaults_reproduce_todays_pipeline():
+    """Every new parameter defaults to what the fixed pipeline already did:
+    standard scaler, no polynomial expansion, no whitening, a linear head."""
+    from autofork.core.model_pcr import HEAD_LINEAR
+
+    model = PCRRegressor(seed=0)
+    assert model.head == HEAD_LINEAR
+    assert model.scaler == "standard"
+    assert model.whiten is False
+    assert model.poly_degree == 1
+
+    steps = dict(model._pipeline(3).named_steps)
+    assert list(steps) == ["scaler", "pca", "head"]
+    assert type(steps["scaler"]).__name__ == "StandardScaler"
+    assert type(steps["head"]).__name__ == "LinearRegression"
+    assert steps["pca"].whiten is False
+
+
+def test_every_head_fits_and_predicts():
+    from autofork.core.model_pcr import HEADS
+
+    X, y = grid_xy()
+    for head in HEADS:
+        model = PCRRegressor(seed=0, n_components=4, head=head, alpha=0.1, gamma=0.05)
+        model.fit(X, y)
+        predicted = model.predict(X)
+        assert predicted.shape == (len(X), 2)
+        assert np.all(np.isfinite(predicted))
+
+
+def test_every_scaler_fits_and_predicts():
+    from autofork.core.model_pcr import SCALERS
+
+    X, y = grid_xy()
+    for scaler in SCALERS:
+        model = PCRRegressor(seed=0, n_components=4, scaler=scaler)
+        model.fit(X, y)
+        assert np.all(np.isfinite(model.predict(X)))
+
+
+def test_whitening_and_polynomial_expansion_fit_and_predict():
+    X, y = grid_xy()
+    model = PCRRegressor(seed=0, n_components=4, whiten=True, poly_degree=2)
+    model.fit(X, y)
+    assert np.all(np.isfinite(model.predict(X)))
+
+
+def test_the_polynomial_block_is_rescaled_before_pca():
+    """PCA ranks by variance and squared terms carry a variance the linear ones
+    do not, so without a second scaler the quadratic block owns every early
+    component."""
+    model = PCRRegressor(seed=0, n_components=3, poly_degree=2)
+    assert list(model._pipeline(3).named_steps) == [
+        "scaler", "poly", "poly_scaler", "pca", "head",
+    ]
+
+
+def test_an_unknown_head_is_rejected_at_construction():
+    with pytest.raises(ValueError):
+        PCRRegressor(seed=0, head="magic")
+
+
+def test_an_unknown_scaler_is_rejected_at_construction():
+    with pytest.raises(ValueError):
+        PCRRegressor(seed=0, scaler="magic")
+
+
+def test_the_sweep_is_capped_at_ten_components():
+    """MAX_COMPONENTS is the largest value the schema offers. The polynomial
+    expansion raises the feature count to 65 but must not widen the sweep."""
+    from autofork.core.model_pcr import MAX_COMPONENTS
+
+    assert MAX_COMPONENTS == 10
+    assert component_ceiling(500) == MAX_COMPONENTS
