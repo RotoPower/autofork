@@ -19,7 +19,7 @@ from autofork.core.tuning import (
     estimate_seconds,
     format_trial,
     ladder,
-    ladder_epoch_units,
+    ladder_units,
     make_study,
     quick_tune,
     search_specs,
@@ -91,7 +91,7 @@ def test_the_default_ladder_matches_the_spec_table():
 
 
 def test_the_default_ladder_is_seven_hundred_epoch_units():
-    assert ladder_epoch_units(12) == 700
+    assert ladder_units(12) == 700
 
 
 def test_the_ladder_never_drops_below_one_config():
@@ -241,7 +241,7 @@ def test_no_trial_exceeds_its_rung_budget():
     result = quick_tune("hybrid-mlp-cnn", X, y, seed=42, n_configs=2)
     for trial in result.trials:
         assert 0 < trial.epochs_run <= trial.epochs
-    assert result.epoch_units <= ladder_epoch_units(2)
+    assert result.units_run <= ladder_units(2)
 
 
 def test_the_proposal_carries_an_epoch_count_the_ladder_never_searched():
@@ -452,3 +452,110 @@ def test_a_parent_is_declared_before_its_dependents():
                 continue
             parent, _ = spec.depends_on
             assert position[parent] < position[spec.name], spec.name
+
+
+def grid_xy(seed: int = 42):
+    """The default envelope -- 13 angle levels x 6 load levels = 78 rows."""
+    from autofork.core.envelope import Envelope
+    from autofork.core.matrix import build_matrix
+
+    df = build_matrix(Envelope(30, 150, 10, 0, 100, 20), [100.0] * 10, seed=seed)
+    X = df[[f"SG{k}" for k in range(1, 11)]].to_numpy(dtype=float)
+    y = df[["angle", "load"]].to_numpy(dtype=float)
+    return X, y
+
+
+def test_a_closed_form_tier_gets_one_flat_rung():
+    """No successive halving: a PCR fit is milliseconds, so halving would buy
+    nothing while adding a second, noisier promotion criterion."""
+    assert ladder(15, "pcr") == ((15, None),)
+    assert ladder_units(15, "pcr") == 15
+
+
+def test_the_iterative_ladder_is_untouched():
+    assert ladder(12, "hybrid-mlp-cnn") == ((12, 25), (4, 50), (2, 100))
+    assert ladder_units(12, "hybrid-mlp-cnn") == 700
+
+
+def test_a_pcr_search_runs_exactly_the_configurations_it_was_given():
+    X, y = grid_xy()
+    result = quick_tune("pcr", X, y, seed=0, n_configs=6)
+    assert len(result.trials) == 6
+    assert result.units_run == 6
+    assert all(record.rung == 1 for record in result.trials)
+
+
+def test_every_pcr_winner_passes_validation():
+    X, y = grid_xy()
+    result = quick_tune("pcr", X, y, seed=0, n_configs=6)
+    assert validate_hyperparams("pcr", result.hyperparams) == result.hyperparams
+    assert result.hyperparams["n_components"] != "auto"
+
+
+def test_a_pcr_search_is_reproducible_under_a_seed():
+    """NFR-2. Pins reproducibility, never a particular winner: the CV surface is
+    flatter than its own fold noise."""
+    X, y = grid_xy()
+    first = quick_tune("pcr", X, y, seed=3, n_configs=6)
+    second = quick_tune("pcr", X, y, seed=3, n_configs=6)
+    assert first.hyperparams == second.hyperparams
+    assert first.score == second.score
+
+
+def test_a_pcr_search_can_be_cancelled_between_configurations():
+    X, y = grid_xy()
+    seen = []
+    result = quick_tune(
+        "pcr", X, y, seed=0, n_configs=10,
+        on_trial=lambda index, total, record: seen.append(index),
+        should_stop=lambda: len(seen) >= 3,
+    )
+    assert result.cancelled is True
+    assert len(result.trials) == 3
+
+
+def test_a_pcr_search_records_the_space_it_searched():
+    X, y = grid_xy()
+    result = quick_tune("pcr", X, y, seed=0, n_configs=6)
+    assert set(result.search_space) == {"n_components", "head", "alpha"}
+    assert result.configs == 6
+
+
+def test_the_parameter_ceiling_prunes_the_widest_pcr_corner():
+    """62 training rows -> a 620 ceiling. Degree 2 at k=10 costs 672 and is
+    failed so TPE avoids the region; the cheapest config costs 14, so the filter
+    can never starve the search."""
+    from autofork.core.hyperparams import n_params
+    from autofork.core.tuning import budget_applies
+
+    assert budget_applies("pcr", 62) is True
+    assert n_params("pcr", {"n_components": 10, "poly_degree": 2}) > 620
+    assert n_params("pcr", {"n_components": 1, "poly_degree": 1}) < 620
+
+    X, y = grid_xy()
+    specs = searchable_specs("pcr")
+    result = quick_tune("pcr", X, y, seed=0, n_configs=10, specs=specs, n_train=62)
+    for record in result.trials:
+        assert n_params("pcr", record.hyperparams, n_train=62) <= 620
+
+
+def test_a_fixed_value_survives_the_search():
+    """An engineer who pins the head and searches only alpha must get their head
+    back in the winner, not the schema default."""
+    X, y = grid_xy()
+    specs = tuple(
+        spec for spec in searchable_specs("pcr") if spec.name == "alpha"
+    )
+    result = quick_tune(
+        "pcr", X, y, seed=0, n_configs=5, specs=specs, fixed={"head": "ridge"}
+    )
+    assert result.hyperparams["head"] == "ridge"
+
+
+def test_a_closed_form_trial_reports_no_epochs():
+    X, y = grid_xy()
+    result = quick_tune("pcr", X, y, seed=0, n_configs=3)
+    for record in result.trials:
+        assert record.epochs == 0
+        assert record.epochs_run == 0
+        assert " ep)" not in format_trial(record)

@@ -19,6 +19,7 @@ import optuna
 from optuna.samplers import TPESampler
 
 from autofork.core.hyperparams import (
+    HYBRID_TIER,
     HYPERPARAM_SCHEMA,
     PARAMS_PER_ROW,
     TIER_ROLES,
@@ -107,24 +108,42 @@ def budget_applies(tier: str, n_train: int) -> bool:
     return n_params(tier, {}) <= PARAMS_PER_ROW * n_train
 
 
-def ladder(n_configs: int = TUNE_CONFIGS) -> tuple[tuple[int, int], ...]:
-    """Return ((configs, epochs), ...) per rung — widest and cheapest first."""
+def ladder(
+    n_configs: int = TUNE_CONFIGS, tier: str = HYBRID_TIER
+) -> tuple[tuple[int, int | None], ...]:
+    """Return ((configs, epochs), ...) per rung — widest and cheapest first.
+
+    A closed-form tier gets one flat rung with no epoch budget: `None` means
+    "inject nothing". Successive halving over millisecond fits would buy no wall
+    clock while adding a second, noisier promotion criterion — and a fold score
+    is exactly the criterion the selection-hygiene audit measured as too noisy
+    to rank on (+/-52..94 against a best mean of 213..314).
+    """
+    if not is_iterative(tier):
+        return ((max(1, int(n_configs)), None),)
     return tuple(
         (max(1, n_configs // divisor), epochs)
         for divisor, epochs in zip(LADDER_DIVISORS, LADDER_EPOCHS)
     )
 
 
-def ladder_epoch_units(n_configs: int = TUNE_CONFIGS) -> int:
-    """Total epochs the ladder runs — the unit the cost estimate multiplies."""
-    return sum(size * epochs for size, epochs in ladder(n_configs))
+def ladder_units(n_configs: int = TUNE_CONFIGS, tier: str = HYBRID_TIER) -> int:
+    """Total resource the ladder spends — the unit the cost estimate multiplies.
+
+    Epochs for an iterative tier, whole configurations for a closed-form one.
+    `search_unit(tier)` is the word for it.
+    """
+    return sum(
+        size * (1 if epochs is None else epochs)
+        for size, epochs in ladder(n_configs, tier)
+    )
 
 
 def estimate_seconds(
-    seconds_per_epoch: float, n_configs: int = TUNE_CONFIGS
+    seconds_per_unit: float, n_configs: int = TUNE_CONFIGS, tier: str = HYBRID_TIER
 ) -> float:
     """Wall clock the ladder should take on this machine, from a measured rate."""
-    return float(seconds_per_epoch) * ladder_epoch_units(n_configs)
+    return float(seconds_per_unit) * ladder_units(n_configs, tier)
 
 
 def make_study(seed: int) -> optuna.Study:
@@ -234,7 +253,7 @@ class TuningResult:
     hyperparams: dict   # complete and schema-valid — ready for stage 2
     score: float
     trials: tuple[TrialRecord, ...]
-    epoch_units: int    # epochs actually run, for reporting against the estimate
+    units_run: int      # epochs or configurations actually run, against the estimate
     cancelled: bool
     # What it was allowed to vary. An NFR-2 input once the engineer defines it:
     # the same envelope, target and seed no longer pin the result on their own.
@@ -252,18 +271,29 @@ def quick_tune(
     should_stop=None,
     specs: tuple[HyperparamSpec, ...] | None = None,
     n_train: int | None = None,
+    fixed: dict | None = None,
 ) -> TuningResult:
-    """Successive halving over `n_configs` TPE-sampled configurations.
+    """Successive halving over `n_configs` TPE-sampled configurations, or — on a
+    closed-form tier — one flat rung of them.
 
-    Each trial is scored on the best loss its own epoch history reported —
-    validation loss, since both tiers hold a split out. Every trial uses the
-    same `seed`, so every trial holds out the same rows and the scores are
-    comparable.
+    Each trial is scored on the best loss its own epoch history reported. For
+    the iterative tier that is validation loss over an epoch loop. For PCR the
+    history is a single point: with `n_components` pinned, `fit()` reports the
+    grouped-CV scaled MSE it selected on, so **one fit call is one
+    cross-validated configuration score**. Search and fit therefore rank models
+    by the same yardstick, which is not an addition here — it is what falls out.
+
+    Every trial uses the same `seed`, so every trial holds out the same rows and
+    the scores are comparable.
 
     A single held-out split rather than the cross-validation the tuning
     literature prefers: k-fold would multiply an already 700-epoch budget by k,
     and the ladder's own promotion step re-tests survivors at a longer budget,
     which is where a lucky split gets caught.
+
+    `fixed` carries the parameters the engineer set but did not tick. They are
+    merged into the winner so a manual setting is not silently replaced by the
+    schema default.
 
     Returns a proposal, never a model: the engineer still runs stage 3.
     """
@@ -276,7 +306,7 @@ def quick_tune(
     # None means the tier's default. Either way these are plain HyperparamSpec
     # objects, which is why suggest_config below needs no change at all.
     specs = search_specs(tier) if specs is None else specs
-    rungs = ladder(n_configs)
+    rungs = ladder(n_configs, tier)
     # A preference, not a mandate: only prune over-parameterised configurations
     # when the tier has at least one that fits, else the filter would starve the
     # search (see budget_applies).
@@ -286,11 +316,11 @@ def quick_tune(
         else None
     )
     total = sum(size for size, _ in rungs)
-    epoch_key = TIER_ROLES[tier]["epochs"]
+    epoch_key = TIER_ROLES[tier]["epochs"] if is_iterative(tier) else None
 
     trials: list[TrialRecord] = []
     survivors: list[dict] = []
-    epoch_units = 0
+    units_run = 0
     index = 0
     cancelled = False
 
@@ -303,8 +333,11 @@ def quick_tune(
                 # in light of the previous ones' scores. Asking for all twelve
                 # up front would leave TPE nothing to model.
                 ask = study.ask()
-                config = suggest_config(specs, ask)
-                if ceiling is not None and n_params(tier, config) > ceiling:
+                config = suggest_config(specs, ask, fixed)
+                if (
+                    ceiling is not None
+                    and n_params(tier, config, n_train=n_train) > ceiling
+                ):
                     # Tell TPE to avoid this region, and spend no rung on it.
                     study.tell(ask, state=optuna.trial.TrialState.FAIL)
                     continue
@@ -324,12 +357,25 @@ def quick_tune(
 
             # The rung budget goes straight to the constructor: it is below the
             # schema minimum by design, so validate_hyperparams would reject it.
-            model = make_regressor(tier, seed=seed, **{**config, epoch_key: epochs})
+            # A closed-form tier has none to inject.
+            settings = dict(config)
+            if epoch_key is not None:
+                settings[epoch_key] = epochs
+            model = make_regressor(tier, seed=seed, **settings)
             model.fit(X, y, on_epoch=on_epoch)
 
             score = min((update.loss for update in history), default=math.inf)
             epochs_run = history[-1].epoch if history else 0
-            epoch_units += epochs_run
+            if epochs is None:
+                # One whole configuration, whatever its history reported: the
+                # inner number is a component count, not a budget spent. Both
+                # are recorded as 0 in a local, never by rebinding `epochs` —
+                # that is the rung's budget and every later pass reads it.
+                units_run += 1
+                budget, epochs_run = 0, 0
+            else:
+                units_run += epochs_run
+                budget = epochs
 
             if ask is not None:
                 if math.isfinite(score):
@@ -343,7 +389,7 @@ def quick_tune(
                 index=index,
                 rung=rung_number,
                 hyperparams=dict(config),
-                epochs=epochs,
+                epochs=budget,
                 epochs_run=epochs_run,
                 score=score,
             )
@@ -366,10 +412,12 @@ def quick_tune(
     winner = min(trials, key=lambda record: record.score)
     return TuningResult(
         tier=tier,
-        hyperparams=validate_hyperparams(tier, winner.hyperparams),
+        hyperparams=validate_hyperparams(
+            tier, {**(fixed or {}), **winner.hyperparams}
+        ),
         score=winner.score,
         trials=tuple(trials),
-        epoch_units=epoch_units,
+        units_run=units_run,
         cancelled=cancelled,
         search_space=space_to_dict(specs),
         configs=n_configs,
@@ -395,4 +443,8 @@ def format_trial(record: TrialRecord) -> str:
         parts.append(
             f"{key}={value:g}" if isinstance(value, float) else f"{key}={value}"
         )
-    return f"{' · '.join(parts)} → loss {record.score:.4g} ({record.epochs_run} ep)"
+    joined = " · ".join(parts)
+    if not record.epochs_run:
+        # A closed-form trial spends no epochs; "(0 ep)" would read as a failure.
+        return f"{joined} → loss {record.score:.4g}"
+    return f"{joined} → loss {record.score:.4g} ({record.epochs_run} ep)"

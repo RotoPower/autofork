@@ -392,7 +392,7 @@ class TrainingStudioDialog(QDialog):
         # nothing without the runners-up beside it to show the spread.
         lines = [
             f"Search {ending} · {len(result.trials)} trials · "
-            f"{result.epoch_units} epochs · press Train to use it",
+            f"{result.units_run} epochs · press Train to use it",
             "Best configurations:",
         ]
         lines += [
