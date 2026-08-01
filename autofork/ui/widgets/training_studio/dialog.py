@@ -123,6 +123,10 @@ class TrainingStudioDialog(QDialog):
             lambda: self._start_tuning(from_banner=True)
         )
         self.model_panel.tune_requested.connect(lambda: self._start_tuning())
+        # A ticked parameter carries a range, so the form stops describing a
+        # configuration and Train has nothing to fit. Run search is the button
+        # that applies until the toggle closes.
+        self.model_panel.trainable_changed.connect(self._on_trainable_changed)
         self.chart = LiveLossChart()
         self.chart.set_progress_unit(progress_unit(self.model_panel.tier))
         self.model_panel.tier_changed.connect(self._on_tier_changed)
@@ -219,7 +223,7 @@ class TrainingStudioDialog(QDialog):
     def set_matrix(self, df, seed: int) -> None:
         self._matrix = df
         self._seed = seed
-        self.btn_train.setEnabled(df is not None)
+        self.btn_train.setEnabled(df is not None and self.model_panel.trainable)
         self.model_panel.set_rows(len(df) if df is not None else None)
         # Epoch cost scales with the row count, so the old rate no longer holds.
         self._probed = False
@@ -234,6 +238,16 @@ class TrainingStudioDialog(QDialog):
         self._probed = False
         self.model_panel.set_rate(None)
         self._maybe_probe()
+
+    def _on_trainable_changed(self, trainable: bool) -> None:
+        self.btn_train.setEnabled(
+            trainable and not self._training and self._matrix is not None
+        )
+        self.btn_train.setToolTip(
+            ""
+            if trainable
+            else "Close Tuning, or untick a parameter, to train one configuration."
+        )
 
     def _maybe_probe(self) -> None:
         """Measure the cost of one search unit once per matrix, off-thread."""
@@ -422,7 +436,11 @@ class TrainingStudioDialog(QDialog):
     # ---- state -----------------------------------------------------------
     def _set_training(self, training: bool) -> None:
         self._training = training
-        self.btn_train.setEnabled(not training and self._matrix is not None)
+        self.btn_train.setEnabled(
+            not training
+            and self._matrix is not None
+            and self.model_panel.trainable
+        )
         self.btn_stop.setEnabled(training)
         self.model_panel.set_enabled_inputs(not training)
         self._refresh_stages()

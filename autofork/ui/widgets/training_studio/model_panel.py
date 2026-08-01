@@ -93,6 +93,10 @@ class _TierCombo(QComboBox):
 class ModelPanel(QWidget):
     tier_changed = Signal(str)
     tune_requested = Signal()
+    # The form has stopped being a configuration, or started being one again.
+    # Emitted on every rebuild, because a tick is what changes the answer and a
+    # tick rebuilds the form.
+    trainable_changed = Signal(bool)
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -252,6 +256,19 @@ class ModelPanel(QWidget):
         check = self.search_checks.get(name)
         return check is not None and check.isEnabled() and check.isChecked()
 
+    @property
+    def trainable(self) -> bool:
+        """Whether the form describes one configuration Train could fit.
+
+        False as soon as any parameter is ticked: that parameter's row is a
+        range, so `values()` has nothing to read for it. Ticking every box off
+        leaves the toggle open over an ordinary form, which is trainable — the
+        question is what the rows hold, not whether the toggle is down.
+        """
+        return all(
+            spec.name in self.editors for spec in specs_for(self.tier)
+        )
+
     def search_space(self) -> tuple | None:
         """The ticked parameters, narrowed to their editors. Raises (NFR-4).
 
@@ -377,10 +394,23 @@ class ModelPanel(QWidget):
             self.tier_combo.setCurrentIndex(index)
 
     def values(self) -> dict:
-        """Parsed and validated hyperparameters. Raises HyperparamError (NFR-4)."""
+        """Parsed and validated hyperparameters. Raises HyperparamError (NFR-4).
+
+        A ticked parameter carries a range rather than a value, so in tuning
+        mode there is no configuration to return. The dialog disables Train for
+        exactly that reason; this names the offending parameter in case some
+        other caller arrives here anyway, because a bare KeyError names the
+        dict, not the field NFR-4 requires.
+        """
         raw: dict = {}
         for spec in specs_for(self.tier):
-            editor = self.editors[spec.name]
+            editor = self.editors.get(spec.name)
+            if editor is None:
+                raise HyperparamError(
+                    spec.name,
+                    f"{spec.label} is being searched — close Tuning or untick it "
+                    "to train one configuration",
+                )
             if spec.kind == "choice":
                 raw[spec.name] = editor.currentData()
                 continue
@@ -607,6 +637,7 @@ class ModelPanel(QWidget):
 
         # Last, so every editor and checkbox this method creates already exists.
         self._refresh_dependencies()
+        self.trainable_changed.emit(self.trainable)
 
     def _add_value_editor(self, spec, defaults: dict):
         """One editor holding one value — the form's ordinary row."""

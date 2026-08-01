@@ -398,6 +398,29 @@ def test_an_unparseable_entry_raises_with_its_field(qtbot):
     assert excinfo.value.field == "epochs"
 
 
+def test_a_searched_parameter_reports_its_field_not_a_key_error(qtbot):
+    """`values()` reads one editor per spec, and a ticked parameter has a range
+    instead. The failure has to name the parameter (NFR-4)."""
+    panel = ModelPanel()
+    qtbot.addWidget(panel)
+    assert panel.tier == "pcr"
+    panel.set_tuning(True)
+    with pytest.raises(HyperparamError) as excinfo:
+        panel.values()
+    assert excinfo.value.field == "n_components"
+
+
+def test_an_unticked_parameter_still_reads_its_value_in_tuning_mode(qtbot):
+    """Only the ticked ones lose their value editor, so the message must not
+    fire for a parameter the engineer left pinned."""
+    panel = ModelPanel()
+    qtbot.addWidget(panel)
+    panel.set_tuning(True)
+    for check in list(panel.search_checks.values()):
+        check.setChecked(False)
+    assert panel.values() == defaults_for("pcr")
+
+
 def tuning_panel(qtbot):
     """A panel on an iterative tier — the only kind with a search to cost.
 

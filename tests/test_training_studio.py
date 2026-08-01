@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from autofork.core.hyperparams import defaults_for
+from autofork.core.hyperparams import HyperparamError, defaults_for
 from autofork.core.matrix import MATRIX_COLUMNS
 from autofork.core.training import AttemptRecord, ConvergenceVerdict
 from autofork.ui.widgets.training_studio.attempt_table import COLUMNS
@@ -332,11 +332,18 @@ def test_a_bad_range_is_reported_and_no_search_starts(studio):
 
 
 def test_a_rejected_range_leaves_the_dialog_idle(studio):
-    """Validation runs before the training state, so a typo does not wedge it."""
+    """Validation runs before the training state, so a typo does not wedge it.
+
+    Asserted on Stop and the form rather than on Train: with the toggle open
+    Train is disabled for a second, correct reason — the form is a search space
+    — which would mask a dialog genuinely stuck mid-run.
+    """
     studio.model_panel.set_tuning(True)
     studio.model_panel.editors["lr_high"].setText("0.9")
     tune_once(studio)
-    assert studio.btn_train.isEnabled()
+    assert studio.btn_stop.isEnabled() is False
+    assert studio.model_panel.tuning_check.isEnabled() is True
+    assert studio.btn_train.isEnabled() is studio.model_panel.trainable
 
 
 def test_a_search_started_with_the_toggle_off_opens_it_first(studio):
@@ -420,3 +427,29 @@ def test_a_pinned_head_survives_the_search(qtbot):
 
     assert dialog.last_tuning_result.hyperparams["head"] == "ridge"
     dialog.shutdown()
+
+
+def test_train_is_disabled_while_the_form_is_a_search_space(studio):
+    """A ticked parameter carries a range, not a value, so there is no
+    configuration for Train to fit. Run search is the button that applies."""
+    assert studio.btn_train.isEnabled() is True
+    studio.model_panel.set_tuning(True)
+    assert studio.btn_train.isEnabled() is False
+    studio.model_panel.set_tuning(False)
+    assert studio.btn_train.isEnabled() is True
+
+
+def test_train_re_enables_when_a_search_hands_back_values(studio):
+    """_on_tuned closes the toggle, so the winner is trainable immediately."""
+    studio.model_panel.set_tuning(True)
+    tune_once(studio)
+    assert studio.btn_train.isEnabled() is True
+
+
+def test_a_search_space_never_reaches_train_as_a_configuration(studio):
+    """Belt and braces at the panel: if Train is ever reached in tuning mode it
+    reports the offending field (NFR-4), not a bare KeyError."""
+    studio.model_panel.set_tuning(True)
+    with pytest.raises(HyperparamError) as excinfo:
+        studio.model_panel.values()
+    assert excinfo.value.field == "lr"
