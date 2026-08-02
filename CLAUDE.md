@@ -299,6 +299,51 @@ ticked}: at the default 860 px nothing scrolls and no row exceeds the viewport
 width. Below ~700 px of dialog height PCR scrolls again — which is what the
 `QScrollArea` is now for, a fallback rather than the normal state.
 
+The search budget is derived, not typed (2026-08-02): the Configs field is
+deleted. It asked the engineer for a number they had no way to choose — answering
+it well needed TPE's startup behaviour, how much of a space a given sample count
+covers, and the knowledge that its own default (`configs_for_rows`) was scaled to
+the *matrix*, so ticking four more parameters did not move it. `configs_for_space`
+replaces it: **information content, not dimension count**. Each parameter
+contributes `log2(len(choices))`, or `CONT_BITS = 4.0` for a range; the sum is
+multiplied by `CONFIGS_PER_BIT = 2.25` and a row multiplier sharing `ROW_BUDGETS`'
+own `(100, 500, 2000)` thresholds, then clamped to `MIN_CONFIGS`..`MAX_CONFIGS`
+(5..80 — `MIN_CONFIGS` moved here from `model_panel.py`). Bits rather than a
+per-dimension budget because ticking `whiten` (2 values) is not the work ticking
+`n_components` (10) is; bits price them 1 against 3.3, and a per-dimension formula
+overshoots PCR's full space to 56 where ~40 was the target. Not √(space size)
+either: PCR's full space square-roots to 96 and saturates the ceiling everywhere.
+Measured on the default 78-row grid: PCR default 20, PCR all-ticked 37,
+`n_components` alone 7, hybrid default 14.
+
+**A small all-choice space is enumerated, not sampled.** `enumerate_space` returns
+every cell when each ticked parameter is a `choice` and the cell count fits the
+budget; `quick_tune` draws rung 1 from it and reports `configs = len(cells)`, so
+the promised count is the run count. This bypasses Optuna deliberately, and the
+reason is `depends_on`, **not** a sampler limitation — measured on Optuna 4.9.0,
+`GridSampler` and `BruteForceSampler` both cover every cell exactly once under
+ask-and-tell (the `RuntimeError` from `study.stop()` fires on the final `tell`,
+after the score is recorded). What rules them out is that a grid must be declared
+up front as a flat dict of value lists while `suggest_config` draws
+conditionally, so a grid would count `head=linear × alpha=1e-3` and
+`head=linear × alpha=1e-2` as two cells when they are one model. That divergence
+is latent today — both dependent parameters are `log_float`, so any space
+containing one already goes to the sampler — but the condition that makes the
+rule dead is `spec.kind`, which a future choice-valued dependent would change.
+Enumeration replaces **rung 1 only**; the ladder is untouched, and the cells are
+ceiling-filtered before they are counted, or "all 4 combinations" would be a
+claim the search does not honour. That filter bites in practice: on an 80-row
+matrix `poly_degree=2` is 672 parameters against a 640 ceiling, so a
+`whiten`+`poly_degree` space enumerates to 2 cells, not 4 — a test wanting a
+clean count should tick `whiten`+`scaler` (6 cells) instead. `panel.configs` is
+also only meaningful **before** a search: `_on_tuned` closes the toggle, and a
+closed toggle costs the tier default rather than the space just spent.
+`configs_for_rows` stays as the worker's `n_configs=0` default (the non-UI path).
+**Accepted cost:** no way to run 80 configurations over a small space out of
+curiosity; restorable later as an advanced setting whose default is the derived
+number. See
+`docs/superpowers/specs/2026-08-02-automatic-search-budget-design.md`.
+
 ## What AutoFork Is
 
 Desktop **analysis and recommendation** app (PySide6) for a front-fork durability

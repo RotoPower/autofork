@@ -1,7 +1,7 @@
 # Automatic search budget — design
 
 **Date:** 2026-08-02
-**Status:** approved, not yet implemented
+**Status:** implemented 2026-08-02
 **Supersedes:** the manual Configs field introduced in
 `2026-07-31-tuning-search-space-design.md`
 
