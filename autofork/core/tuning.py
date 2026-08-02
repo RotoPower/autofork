@@ -39,14 +39,85 @@ TUNE_CONFIGS = 12
 # parameters than there are training rows.
 ROW_BUDGETS = ((100, 15), (500, 30), (2000, 50))
 MAX_CONFIGS = 80
+# Below five, every TPE draw is random startup (TPE_STARTUP_TRIALS = 4) and the
+# search is a random search wearing a Bayesian label. Lived in model_panel.py
+# while the engineer typed the number; it belongs beside the formula that
+# applies it now that nobody types it.
+MIN_CONFIGS = 5
+
+# The derived budget: information content, not dimension count. Each parameter
+# contributes the bits it adds to the space; the total is multiplied by a
+# configurations-per-bit constant and a row multiplier.
+#
+# Bits rather than one budget per ticked parameter, because ticking `whiten`
+# (2 values) is not the amount of extra work ticking `n_components` (10) is.
+# Bits price them at 1 and 3.3, which is the ratio of the work actually added;
+# a per-dimension formula prices them the same and overshoots PCR's full space.
+CONFIGS_PER_BIT = 2.25
+# A continuous range has no cell count to measure. Four bits is worth ~16
+# samples, about what a log-scaled range over three decades needs before TPE has
+# anything to model.
+CONT_BITS = 4.0
+# Deliberately the same thresholds as ROW_BUDGETS: rows scale the budget rather
+# than setting it, so the reason `configs_for_rows` exists (a full-size search
+# against a small grid overfits the search itself) applies here as a cap on
+# ambition, not as the source of the number.
+ROW_MULTIPLIERS = ((100, 1.0), (500, 1.5), (2000, 2.0))
+TOP_MULTIPLIER = 2.5
 
 
 def configs_for_rows(n_rows: int) -> int:
-    """Screening budget for a matrix of `n_rows`."""
+    """Screening budget for a matrix of `n_rows`.
+
+    Superseded in the UI by `configs_for_space`, which prices the parameters the
+    engineer actually ticked. It stays as the worker's default for
+    `n_configs=0` — the non-UI path, which has no ticked space to price.
+    """
     for limit, configs in ROW_BUDGETS:
         if n_rows < limit:
             return configs
     return MAX_CONFIGS
+
+
+def space_bits(specs: tuple[HyperparamSpec, ...]) -> float:
+    """Information a search space carries, in bits.
+
+    A choice contributes log2 of the values it offers; a range contributes
+    CONT_BITS, because a continuous parameter has no cell count to measure.
+    """
+    total = 0.0
+    for spec in specs:
+        if spec.kind == "choice":
+            total += math.log2(len(spec.choices))
+        else:
+            total += CONT_BITS
+    return total
+
+
+def _row_multiplier(n_rows: int | None) -> float:
+    """How much ambition the matrix size affords. Unknown reads as the smallest."""
+    if not n_rows:
+        return ROW_MULTIPLIERS[0][1]
+    for limit, multiplier in ROW_MULTIPLIERS:
+        if n_rows < limit:
+            return multiplier
+    return TOP_MULTIPLIER
+
+
+def configs_for_space(
+    specs: tuple[HyperparamSpec, ...], n_rows: int | None
+) -> int:
+    """Screening budget for the space the engineer ticked, on a matrix of n_rows.
+
+    This is what replaced the manual Configs field. The engineer had no way to
+    choose that number: answering it well needed TPE's startup behaviour and how
+    much of a space a given sample count covers, and the default it carried was
+    scaled to the *matrix*, so ticking four more parameters did not move it.
+    """
+    raw = CONFIGS_PER_BIT * space_bits(specs) * _row_multiplier(n_rows)
+    return max(MIN_CONFIGS, min(MAX_CONFIGS, round(raw)))
+
+
 # Random trials TPE draws before it starts modelling. Optuna's default is 10,
 # which on a 12-configuration rung would leave only two of them guided.
 TPE_STARTUP_TRIALS = 4

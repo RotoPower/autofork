@@ -559,3 +559,76 @@ def test_a_closed_form_trial_reports_no_epochs():
         assert record.epochs == 0
         assert record.epochs_run == 0
         assert " ep)" not in format_trial(record)
+
+
+def test_bits_price_a_choice_by_how_many_values_it_offers():
+    """Ticking `whiten` (2 values) is not the work `n_components` (10) is."""
+    from autofork.core.tuning import space_bits
+
+    specs = {spec.name: spec for spec in searchable_specs("pcr")}
+    assert space_bits((specs["whiten"],)) == pytest.approx(1.0)
+    assert space_bits((specs["head"],)) == pytest.approx(1.585, abs=1e-3)
+    assert space_bits((specs["n_components"],)) == pytest.approx(3.322, abs=1e-3)
+
+
+def test_a_continuous_range_is_worth_a_fixed_number_of_bits():
+    """A range has no cell count, so it is priced at ~16 samples (CONT_BITS)."""
+    from autofork.core.tuning import CONT_BITS, space_bits
+
+    alpha = next(s for s in searchable_specs("pcr") if s.name == "alpha")
+    assert space_bits((alpha,)) == pytest.approx(CONT_BITS)
+
+
+def test_bits_add_across_the_ticked_parameters():
+    from autofork.core.tuning import space_bits
+
+    specs = {spec.name: spec for spec in searchable_specs("pcr")}
+    assert space_bits((specs["whiten"], specs["poly_degree"])) == pytest.approx(2.0)
+    assert space_bits(()) == 0.0
+
+
+def test_the_budget_is_derived_from_the_space_the_engineer_ticked():
+    """The numbers the design records against the real schema, at 78 rows."""
+    from autofork.core.tuning import configs_for_space
+
+    assert configs_for_space(search_specs("pcr"), 78) == 20
+    assert configs_for_space(searchable_specs("pcr"), 78) == 37
+    assert configs_for_space(search_specs("hybrid-mlp-cnn"), 78) == 14
+
+
+def test_ticking_another_parameter_raises_the_budget():
+    """The complaint the field could not answer: four more ticks changed nothing."""
+    from autofork.core.tuning import configs_for_space
+
+    specs = {spec.name: spec for spec in searchable_specs("pcr")}
+    narrow_space = (specs["n_components"],)
+    wide_space = (specs["n_components"], specs["head"], specs["alpha"])
+    assert configs_for_space(wide_space, 78) > configs_for_space(narrow_space, 78)
+
+
+def test_rows_scale_the_budget_rather_than_setting_it():
+    """Same space, more rows, more ambition -- but the space is still the source."""
+    from autofork.core.tuning import configs_for_space
+
+    space = searchable_specs("pcr")
+    assert configs_for_space(space, 78) == 37
+    assert configs_for_space(space, 250) < configs_for_space(space, 1000)
+    assert configs_for_space(space, 1000) < configs_for_space(space, 5000)
+
+
+def test_the_budget_is_clamped_at_both_ends():
+    """Below MIN_CONFIGS every TPE draw is random startup; MAX_CONFIGS is the
+    ceiling configs_for_rows already topped out at."""
+    from autofork.core.tuning import MAX_CONFIGS, MIN_CONFIGS, configs_for_space
+
+    specs = {spec.name: spec for spec in searchable_specs("pcr")}
+    assert configs_for_space((specs["whiten"],), 78) == MIN_CONFIGS
+    assert configs_for_space(searchable_specs("pcr"), 100_000) == MAX_CONFIGS
+    assert configs_for_space((), 78) == MIN_CONFIGS
+
+
+def test_an_unknown_row_count_still_gives_a_budget():
+    """The panel draws its estimate before a matrix ever arrives."""
+    from autofork.core.tuning import configs_for_space
+
+    assert configs_for_space(search_specs("hybrid-mlp-cnn"), None) == 14
