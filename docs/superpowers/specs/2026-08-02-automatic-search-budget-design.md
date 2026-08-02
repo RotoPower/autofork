@@ -95,25 +95,50 @@ Measured against the real schema, on the default 78-row grid:
 
 ## 4. Small spaces are enumerated, not sampled
 
-When every ticked parameter is a `choice` and the product of their value counts
-is at most the computed budget, the space is finite and small enough to run
-whole. Sampling it would be strictly worse: TPE would draw duplicates, and
-"Trying 5 configurations" over a space with 2 possibilities reads as a bug.
+When every ticked parameter is a `choice` and the cell count is at most the
+computed budget, the space is finite and small enough to run whole. Sampling it
+would be strictly worse: TPE would draw duplicates, and "Trying 5
+configurations" over a space with 2 possibilities reads as a bug.
 
-`enumerate_space(specs)` returns the full cartesian product in that case and
-`None` otherwise. `quick_tune` uses it in place of `study.ask()` on the first
-rung, so each cell runs exactly once and the reported `configs` is the true cell
-count.
+`enumerate_space(specs)` returns the distinct configurations in that case and
+`None` otherwise. It applies the same `depends_on` rule as `suggest_config` — a
+dependent parameter is held at its default for parent values that do not call
+for it, and the resulting duplicates collapse. Today both dependent parameters
+(`alpha`, `gamma`) are `log_float`, so their presence already sends the space
+down the sampled path and the rule never fires here; it is implemented anyway,
+because the condition that makes it dead is `spec.kind`, which a future
+choice-valued dependent would change. `quick_tune` draws from it in place of
+`study.ask()` on the first rung, so each cell runs exactly once and the reported
+`configs` is the true count.
 
-**This path deliberately bypasses Optuna.** Two measurements forced it:
+**This path deliberately bypasses Optuna**, and the reason is `depends_on`, not
+a limitation of the samplers. Three things were measured on Optuna 4.9.0, over
+a 6-cell space:
 
-- TPE drew 6 samples over a 6-cell space and covered only 5 distinct cells. A
-  probabilistic sampler cannot honour a promise of "all N combinations".
-- Optuna's own `GridSampler` would cover them, but calls `study.stop()` in
-  `after_trial`, which raises `RuntimeError` under ask-and-tell. Ask-and-tell is
-  not negotiable — the cost estimate must be computable before the search
-  starts, Stop must cancel through `on_epoch`, and NFR-2 needs the epoch budget
-  deterministic.
+- **TPE** covered only 5 distinct cells in 6 draws. A probabilistic sampler
+  cannot honour a promise of "all N combinations", so it is out.
+- **`GridSampler` and `BruteForceSampler` both cover every cell exactly once**
+  under ask-and-tell. Each raises `RuntimeError` from `study.stop()` on the
+  *final* `tell`, but the score is recorded first and every trial completes —
+  so the exception is an end-of-grid signal, not a blocker. An earlier draft of
+  this document claimed this ruled them out; that claim was wrong.
+
+What rules them out is that a grid must be declared up front as a flat `dict` of
+value lists, while `suggest_config` draws conditionally: `alpha` is only sampled
+when `head` calls for it. A grid cannot express that, so it would count
+`head=linear × alpha=1e-3` and `head=linear × alpha=1e-2` as two cells when they
+are one model — the exact duplication `depends_on` exists to prevent
+(`CLAUDE.md`: two models differing only in a value neither reads are not two
+trials). The promised count and the run count would diverge, and the sentence
+would have to soften to "up to N combinations".
+
+That divergence is latent rather than active today — both dependent parameters
+are continuous, so no space reaches this path with one — but adopting a sampler
+whose cell model contradicts `depends_on` would make the count wrong the moment
+a choice-valued dependent is declared. Enumerating in our own code reuses the
+rule `suggest_config` already implements, so the count shown is the count run.
+It also avoids catching-and-ignoring a `RuntimeError` on every enumerated
+search, which would suppress genuine errors alongside the end-of-grid one.
 
 Nothing is lost by skipping the sampler here: when every cell will be tried,
 there is nothing left to model.
