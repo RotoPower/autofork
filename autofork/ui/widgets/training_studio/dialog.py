@@ -107,12 +107,21 @@ class TrainingStudioDialog(QDialog):
         self.tune_status.setObjectName("Eyebrow")
         self.tune_status.setWordWrap(True)
 
+        # Side by side, not stacked: they are one pair — start and interrupt —
+        # and stacking spent 45 px of rail height that the hyperparameter form
+        # needs more than these two buttons need width.
+        actions = QHBoxLayout()
+        actions.setContentsMargins(0, 0, 0, 0)
+        actions.addWidget(self.btn_train, 1)
+        actions.addWidget(self.btn_stop, 1)
+
         rail = QVBoxLayout()
-        rail.addWidget(self.model_panel)
-        rail.addWidget(self.btn_train)
-        rail.addWidget(self.btn_stop)
+        # Stretch on the panel, not on a trailing spacer: the surplus belongs to
+        # the hyperparameter form, which is the only thing in the rail that can
+        # use it. A spacer would hold it and leave the form scrolling.
+        rail.addWidget(self.model_panel, 1)
+        rail.addLayout(actions)
         rail.addWidget(self.tune_status)
-        rail.addStretch(1)
         rail_host = QWidget()
         rail_host.setLayout(rail)
         rail_host.setFixedWidth(280)

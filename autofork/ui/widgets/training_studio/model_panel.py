@@ -5,7 +5,7 @@ needs no change here.
 """
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QRect, QSize, Qt, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -13,9 +13,11 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLayout,
     QLineEdit,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -56,6 +58,15 @@ TIER_LABELS = {
 # Item padding the popup needs beyond the raw text width.
 _POPUP_PADDING_PX = 24
 
+# Narrowest a range field may be squeezed to. `0.0001` and `100` both read at
+# this width; below it the low bound starts eliding, which is worse than a
+# slightly cramped row.
+_RANGE_FIELD_MIN_PX = 60
+
+# How far a ticked parameter's choice row sits under its tick. Enough to read as
+# subordinate, small enough that `head`'s three choices stay on one line.
+_SEARCH_INDENT_PX = 8
+
 # Below this, every TPE draw is random startup (TPE_STARTUP_TRIALS = 4), so the
 # search stops being a search. Above the ceiling is `tuning.MAX_CONFIGS`.
 MIN_CONFIGS = 5
@@ -90,6 +101,100 @@ class _TierCombo(QComboBox):
         super().showPopup()
 
 
+class _FlowLayout(QLayout):
+    """A left-to-right layout that wraps to a new line when it runs out of width.
+
+    `n_components` offers ten choices. On one `QHBoxLayout` line they measure
+    460 px against a 252 px viewport, and the form's horizontal scrollbar is
+    switched off — so components 6-10 were not merely offscreen, they could not
+    be reached at all. Qt ships no wrapping layout, so this is the documented
+    minimal one: `hasHeightForWidth` lets the scroll area ask how tall the row
+    is *at the width it can afford*, which is what makes the tick row grow
+    downward instead of running off the side.
+    """
+
+    def __init__(self, parent=None, spacing: int = 4) -> None:
+        super().__init__(parent)
+        self._items: list = []
+        self.setSpacing(spacing)
+
+    # QLayout is abstract; these five are the required overrides.
+    def addItem(self, item) -> None:  # noqa: N802 - Qt's casing
+        self._items.append(item)
+
+    def count(self) -> int:
+        return len(self._items)
+
+    def itemAt(self, index: int):  # noqa: N802 - Qt's casing
+        return self._items[index] if 0 <= index < len(self._items) else None
+
+    def takeAt(self, index: int):  # noqa: N802 - Qt's casing
+        return self._items.pop(index) if 0 <= index < len(self._items) else None
+
+    def expandingDirections(self):  # noqa: N802 - Qt's casing
+        return Qt.Orientations(0)
+
+    def hasHeightForWidth(self) -> bool:  # noqa: N802 - Qt's casing
+        return True
+
+    def heightForWidth(self, width: int) -> int:  # noqa: N802 - Qt's casing
+        return self._lay_out(QRect(0, 0, width, 0), apply=False)
+
+    def setGeometry(self, rect) -> None:  # noqa: N802 - Qt's casing
+        super().setGeometry(rect)
+        self._lay_out(rect, apply=True)
+
+    def sizeHint(self) -> QSize:  # noqa: N802 - Qt's casing
+        """One line, if the width were free.
+
+        Distinct from `minimumSize` on purpose. Qt asks `heightForWidth` at the
+        *preferred* width, so a hint equal to the minimum would have every row
+        measured as though it were one item wide — which wrapped `head`'s three
+        choices onto two lines inside a viewport with room for all three.
+        """
+        width = sum(item.sizeHint().width() for item in self._items)
+        width += self.spacing() * max(0, len(self._items) - 1)
+        height = max((item.sizeHint().height() for item in self._items), default=0)
+        margins = self.contentsMargins()
+        return QSize(width, height) + QSize(
+            margins.left() + margins.right(), margins.top() + margins.bottom()
+        )
+
+    def minimumSize(self) -> QSize:  # noqa: N802 - Qt's casing
+        """The *widest single item*, not the sum.
+
+        A wrapping layout can always fit itself into one column, so reporting
+        the sum would re-impose exactly the 460 px floor this class exists to
+        remove.
+        """
+        size = QSize(0, 0)
+        for item in self._items:
+            size = size.expandedTo(item.minimumSize())
+        margins = self.contentsMargins()
+        return size + QSize(
+            margins.left() + margins.right(), margins.top() + margins.bottom()
+        )
+
+    def _lay_out(self, rect, apply: bool) -> int:
+        """Place the items row by row; return the total height used."""
+        margins = self.contentsMargins()
+        left = rect.x() + margins.left()
+        right = rect.right() - margins.right()
+        x, y = left, rect.y() + margins.top()
+        line_height = 0
+        for item in self._items:
+            hint = item.sizeHint()
+            if x > left and x + hint.width() > right:
+                x = left
+                y += line_height + self.spacing()
+                line_height = 0
+            if apply:
+                item.setGeometry(QRect(x, y, hint.width(), hint.height()))
+            x += hint.width() + self.spacing()
+            line_height = max(line_height, hint.height())
+        return y + line_height + margins.bottom() - rect.y()
+
+
 class ModelPanel(QWidget):
     tier_changed = Signal(str)
     tune_requested = Signal()
@@ -119,15 +224,27 @@ class ModelPanel(QWidget):
         self.form_host = QWidget()
         self.form = QFormLayout(self.form_host)
         self.form.setContentsMargins(0, 0, 0, 0)
+        # A ticked parameter is two rows -- the tick, then the space beneath it --
+        # and Qt's default 6 px between every pair of rows reads the pair as two
+        # unrelated controls. The indent already groups them; a tighter gap says
+        # the same thing in less height.
+        self.form.setVerticalSpacing(3)
+        # Labels above their fields would double the height. Keep them beside.
+        self.form.setRowWrapPolicy(QFormLayout.DontWrapRows)
+        self.form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
 
-        # Seven two-line range rows do not fit a 280 px rail. The width is fixed
-        # by the attempt table beside it, so the height is what has to give.
+        # A last resort, not the plan. The rows themselves are shaped to fit the
+        # rail — one line per pinned parameter, a wrapping choice row, range
+        # fields that shrink — so on the default tier at the default window size
+        # nothing scrolls. This catches the cases that shape cannot: every
+        # parameter ticked at once, or a short screen.
         self.form_scroll = QScrollArea()
         self.form_scroll.setWidget(self.form_host)
         self.form_scroll.setWidgetResizable(True)
         self.form_scroll.setFrameShape(QFrame.NoFrame)
+        # Off deliberately: a form that scrolls sideways hides controls behind an
+        # axis nobody thinks to drag. Every row is built to fit the width.
         self.form_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.form_scroll.setMaximumHeight(460)
 
         self.error_label = QLabel("")
         self.error_label.setWordWrap(True)
@@ -158,10 +275,16 @@ class ModelPanel(QWidget):
             f"({MIN_CONFIGS}-{MAX_CONFIGS_FIELD})."
         )
         self.configs_edit.textChanged.connect(self._refresh_estimate)
+        # The budget and the button that spends it, on one line. They appear and
+        # disappear together and are read together, and stacking them cost the
+        # form 43 px of the height it is short of.
         self.configs_row = QWidget()
-        configs_layout = QFormLayout(self.configs_row)
+        configs_layout = QHBoxLayout(self.configs_row)
         configs_layout.setContentsMargins(0, 0, 0, 0)
-        configs_layout.addRow("Configs", self.configs_edit)
+        configs_layout.setSpacing(6)
+        configs_layout.addWidget(QLabel("Configs"))
+        configs_layout.addWidget(self.configs_edit, 1)
+        configs_layout.addWidget(self.btn_tune)
         self.estimate_label = QLabel("")
         self.estimate_label.setObjectName("Eyebrow")
         self.estimate_label.setWordWrap(True)
@@ -195,9 +318,12 @@ class ModelPanel(QWidget):
         layout.addWidget(model_label)
         layout.addWidget(self.tier_combo)
         layout.addWidget(hp_header)
-        layout.addWidget(self.form_scroll)
+        # The only stretching child: every other row in the rail is a fixed-height
+        # label, field or button, so any surplus the dialog hands down should go
+        # to the form -- which is what makes the scrollbar a fallback rather than
+        # the normal state.
+        layout.addWidget(self.form_scroll, 1)
         layout.addWidget(self.configs_row)
-        layout.addWidget(self.btn_tune)
         layout.addWidget(self.estimate_label)
         layout.addWidget(self.advisory_label)
         layout.addWidget(self.error_label)
@@ -599,10 +725,17 @@ class ModelPanel(QWidget):
         self.tier_changed.emit(self.tier)
 
     def _build_form(self, ticked: tuple[str, bool] | None = None) -> None:
-        while self.form.count():
-            item = self.form.takeAt(0)
-            if item.widget() is not None:
-                item.widget().deleteLater()
+        # takeRow, not takeAt: takeAt removes the item but leaves the row behind,
+        # so rebuilds accumulated empty rows -- 7 to 17 to 24 to 34 over three
+        # toggles -- each still billing its own vertical spacing, which is height
+        # the form was losing to nothing at all.
+        while self.form.rowCount():
+            row = self.form.takeRow(0)
+            for item in (row.labelItem, row.fieldItem):
+                if item is not None and item.widget() is not None:
+                    # deleteLater, not delete: a tick rebuilds the form from
+                    # inside the emitting checkbox's own signal.
+                    item.widget().deleteLater()
         self.editors = {}
         # Rebuilt with the form: the old checkboxes are deleteLater'd above, and
         # a stale reference to a deleted QWidget crashes on the next read. Their
@@ -657,17 +790,20 @@ class ModelPanel(QWidget):
         return editor
 
     def _add_search_row(self, spec, full, defaults: dict) -> None:
-        """Two rows per searchable parameter: the tick, then the row beneath it.
+        """A tick, and what it governs — one row when pinned, two when searched.
 
-        Two lines rather than one because the rail affords ~258 px, and a
-        checkbox plus two number fields on one line forces the label to
-        abbreviate — which is the failure the tier-label fix already undid once.
+        Unticked, the parameter holds a single value, so the tick takes the
+        label column and the value editor the field column: the ordinary row
+        shape, with a checkbox where the label would be. It renders `full`, the
+        schema spec, because a parameter the engineer is not searching is one
+        they may still pin to any of its values, including one no search may
+        reach.
 
-        Ticked, the second line is the range or the choice subset to search, so
-        it renders `spec` — the narrowed, searchable form. Unticked, it is an
-        ordinary value editor and renders `full`, the schema spec: a parameter
-        the engineer is not searching is one they may still pin to any of its
-        values, including one no search may reach.
+        Ticked, it carries a range or a choice subset. A range still fits the
+        field column, so it keeps the one-row shape. A choice subset does not —
+        ten `n_components` boxes need every pixel of the rail and then wrap — so
+        its tick spans a line and the boxes sit indented beneath. Either way it
+        renders `spec`, the narrowed searchable form.
         """
         check = QCheckBox(spec.label)
         # spec.tier is the default: 1 is searched, 2 is opt-in. An engineer's
@@ -678,22 +814,24 @@ class ModelPanel(QWidget):
             lambda state, name=spec.name: self._on_search_tick(name, state)
         )
         self.search_checks[spec.name] = check
-        self.form.addRow(check)
 
         if not check.isChecked():
-            host = QWidget()
-            row = QHBoxLayout(host)
-            row.setContentsMargins(16, 0, 0, 0)
-            row.setSpacing(4)
-            row.addWidget(self._add_value_editor(full, defaults))
-            self.form.addRow(host)
+            self.form.addRow(check, self._add_value_editor(full, defaults))
             return
 
         if spec.kind == "choice":
+            self.form.addRow(check)
             host = QWidget()
-            row = QHBoxLayout(host)
-            row.setContentsMargins(16, 0, 0, 0)
-            row.setSpacing(4)
+            # Wrapping, not one line: `n_components` offers ten boxes, which no
+            # 258 px rail can hold side by side.
+            row = _FlowLayout(host)
+            row.setContentsMargins(_SEARCH_INDENT_PX, 0, 0, 0)
+            # A QWidget only forwards its layout's heightForWidth when its own
+            # policy advertises one, and without that the form gives a wrapped
+            # row a single line's height and the rest overlaps what follows.
+            policy = host.sizePolicy()
+            policy.setHeightForWidth(True)
+            host.setSizePolicy(policy)
             boxes = []
             for choice in spec.choices:
                 box = QCheckBox(str(choice))
@@ -703,21 +841,27 @@ class ModelPanel(QWidget):
                 box.toggled.connect(self._refresh_search_controls)
                 boxes.append((choice, box))
                 row.addWidget(box)
-            row.addStretch(1)
             self._choice_boxes[spec.name] = boxes
             self.form.addRow(host)
             return
 
+        # A range is two short fields, which the field column holds beside the
+        # tick — so it keeps the compact one-row shape rather than spanning.
         host = QWidget()
         row = QHBoxLayout(host)
-        row.setContentsMargins(16, 0, 0, 0)
+        row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(4)
         low = QLineEdit(self._format(spec, spec.low))
         high = QLineEdit(self._format(spec, spec.high))
         for field, editor in ((f"{spec.name}_low", low), (f"{spec.name}_high", high)):
             editor.setToolTip(spec.help)
+            # A QLineEdit asks for ~124 px on its content; two of them plus the
+            # separator floors the row at 280 px, wider than the rail, which is
+            # what switched the horizontal scrollbar on. They shrink instead.
+            editor.setMinimumWidth(_RANGE_FIELD_MIN_PX)
+            editor.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
             self.editors[field] = editor
-        row.addWidget(low)
+        row.addWidget(low, 1)
         row.addWidget(QLabel("‥"))
-        row.addWidget(high)
-        self.form.addRow(host)
+        row.addWidget(high, 1)
+        self.form.addRow(check, host)

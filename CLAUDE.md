@@ -195,9 +195,7 @@ fails validation, and the bounds encode findings (`lr` is capped at 1e-2 because
 Adam went unstable above it). `search_specs(tier)` is now the *default* space
 (tier 1) and `searchable_specs(tier)` the full list the panel renders; `spec.tier`
 survives as the default tick, and "Extended search" is deleted — it was a coarse
-proxy for exactly that tick. **Two-line rows**, because a checkbox plus two number
-fields on one line forces `Learn.rate`/`W.decay` in a 258 px rail. Three ordering
-rules are load-bearing: `_on_tuned` closes the toggle **before** filling the form
+proxy for exactly that tick. Three ordering rules are load-bearing: `_on_tuned` closes the toggle **before** filling the form
 (while it is open the searched parameters carry range editors and the value
 fields do not exist); `_start_tuning` validates **before** entering the training
 state, so a rejected range leaves the dialog idle rather than wedged; and the
@@ -264,13 +262,42 @@ prunes exactly the `poly_degree=2` at `k=10` corner at 672.
 `MAX_COMPONENTS = 10` names the sweep cap that used to hide inside
 `N_FEATURES`. `component_ceiling` deliberately does **not** follow the
 polynomial expansion to 65 features: that would make the sweep six times longer
-for components the flat CV surface cannot rank. In the panel, the form now sits
-in a `QScrollArea` — seven two-line range rows do not fit a 280 px rail, and the
-width is fixed by the attempt table beside it, so the height is what gives. An
-unticked searchable parameter keeps an ordinary value editor beneath its tick,
-which is what makes `fixed_values()` readable at all. `CLOSED_FORM_NOTE` is
-deleted; it said no search was needed. See
+for components the flat CV surface cannot rank. An unticked searchable parameter
+keeps an ordinary value editor, which is what makes `fixed_values()` readable at
+all. `CLOSED_FORM_NOTE` is deleted; it said no search was needed. See
 `docs/superpowers/specs/2026-08-01-pcr-hyperparameter-tuning-design.md`.
+
+The tuning form fits the rail (2026-08-02): the PCR search space arrived needing
+469 px of form against 250 px of rail, so it scrolled — and worse, silently
+clipped. Measured, not guessed, and it was **two independent failures**.
+*Horizontal:* `n_components` offers ten choices, which on one `QHBoxLayout` line
+measure 460 px against a 252 px viewport — and the form's horizontal scrollbar is
+deliberately off, so choices 6-10 were not offscreen but **unreachable**. A
+ticked choice parameter now spans its own row with the boxes indented beneath in
+`_FlowLayout`, the minimal wrapping layout Qt does not ship. Its two size methods
+must differ: `sizeHint` sums the widths (one line if width were free) because Qt
+asks `heightForWidth` at the *preferred* width, and `minimumSize` returns the
+widest single item, because a wrapping layout always fits one column and
+reporting the sum would re-impose the very 460 px floor. The host `QWidget` also
+needs `sizePolicy().setHeightForWidth(True)` — a widget does not forward its
+layout's `heightForWidth` without it, and the form then gives a wrapped row one
+line's height and lets it overlap what follows. *Vertical:* every searchable
+parameter cost two rows whether ticked or not; an unticked one is now a single
+ordinary row with a checkbox in the label column, and a ticked *range* keeps that
+one-row shape (its two fields take `QSizePolicy.Ignored` and a 60 px floor, since
+a `QLineEdit`'s ~124 px content hint floored the row at 280 px and was what
+switched the horizontal scrollbar on). Train/Stop went side by side, Configs and
+"Run search" onto one line, and `dialog.py`'s trailing `rail.addStretch(1)` moved
+onto the panel — a spacer hoarded surplus the form was the only thing able to use.
+**Bug fixed in passing:** `_build_form` drained with `takeAt(0)`, which removes
+the item but leaves the row, so rebuilds accumulated empty rows (measured 7 → 17 →
+24 → 34 → 41 → 51 → 58 over six toggles) each still billing vertical spacing.
+`takeRow(0)` plus `deleteLater` on `labelItem`/`fieldItem`; `deleteLater`, not
+`delete`, because a tick rebuilds the form from inside the emitting checkbox's own
+signal. Verified across both tiers × {toggle off, default ticks, all ticked, none
+ticked}: at the default 860 px nothing scrolls and no row exceeds the viewport
+width. Below ~700 px of dialog height PCR scrolls again — which is what the
+`QScrollArea` is now for, a fallback rather than the normal state.
 
 ## What AutoFork Is
 
