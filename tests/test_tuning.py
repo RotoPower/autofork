@@ -632,3 +632,89 @@ def test_an_unknown_row_count_still_gives_a_budget():
     from autofork.core.tuning import configs_for_space
 
     assert configs_for_space(search_specs("hybrid-mlp-cnn"), None) == 14
+
+
+def test_a_small_all_choice_space_is_enumerated_whole():
+    """Sampling 5 draws over a 4-cell space would draw duplicates, and
+    "Trying 5 configurations" over 4 possibilities reads as a bug."""
+    from autofork.core.tuning import enumerate_space
+
+    batch = next(
+        s for s in searchable_specs("hybrid-mlp-cnn") if s.name == "batch_size"
+    )
+    cells = enumerate_space((batch,), n_configs=5)
+    assert cells is not None
+    assert len(cells) == len(batch.choices)
+    assert {cell["batch_size"] for cell in cells} == set(batch.choices)
+
+
+def test_enumeration_covers_the_cross_product():
+    from autofork.core.tuning import enumerate_space
+
+    specs = {spec.name: spec for spec in searchable_specs("pcr")}
+    cells = enumerate_space((specs["whiten"], specs["poly_degree"]), n_configs=5)
+    assert len(cells) == 4
+    assert len({(c["whiten"], c["poly_degree"]) for c in cells}) == 4
+
+
+def test_a_space_larger_than_its_budget_is_sampled_not_enumerated():
+    """10 components against a budget of 7: nothing exhaustive to promise."""
+    from autofork.core.tuning import configs_for_space, enumerate_space
+
+    k = next(s for s in searchable_specs("pcr") if s.name == "n_components")
+    budget = configs_for_space((k,), 78)
+    assert enumerate_space((k,), n_configs=budget) is None
+
+
+def test_a_continuous_parameter_makes_the_space_unenumerable():
+    from autofork.core.tuning import enumerate_space
+
+    specs = {spec.name: spec for spec in searchable_specs("pcr")}
+    assert enumerate_space((specs["whiten"], specs["alpha"]), n_configs=80) is None
+
+
+def test_an_empty_space_is_not_enumerable():
+    """Nothing ticked is not "one empty configuration" -- can_search rejects it."""
+    from autofork.core.tuning import enumerate_space
+
+    assert enumerate_space((), n_configs=5) is None
+
+
+def test_enumeration_applies_the_depends_on_rule_and_collapses_duplicates():
+    """Two models differing only in a value neither reads are not two trials.
+
+    No space reaches this path with a dependent today -- `alpha` and `gamma` are
+    both log_float, so their presence already sends the space to the sampler.
+    The rule is implemented and tested anyway, because the condition that makes
+    it dead is `spec.kind`, which a future choice-valued dependent would change.
+    """
+    from dataclasses import replace
+
+    from autofork.core.tuning import enumerate_space
+
+    specs = {spec.name: spec for spec in searchable_specs("pcr")}
+    head = specs["head"]
+    penalty = replace(specs["alpha"], kind="choice", choices=(0.1, 1.0), default=0.1)
+    cells = enumerate_space((head, penalty), n_configs=80)
+    # 3 heads x 2 penalties = 6 raw cells, but the linear head reads no penalty,
+    # so its two collapse to one: 5 distinct models.
+    assert len(cells) == 5
+    linear = [cell for cell in cells if cell["head"] == "linear"]
+    assert len(linear) == 1
+    assert linear[0]["alpha"] == penalty.default
+
+
+def test_enumeration_skips_cells_over_the_parameter_ceiling():
+    """The count shown must be the cells that will actually run."""
+    from autofork.core.hyperparams import PARAMS_PER_ROW, n_params
+    from autofork.core.tuning import enumerate_space
+
+    specs = {spec.name: spec for spec in searchable_specs("pcr")}
+    space = (specs["n_components"], specs["poly_degree"])
+    # 62 training rows -> a 620-parameter ceiling; poly_degree=2 at k=10 is 672.
+    kept = enumerate_space(space, n_configs=80, tier="pcr", n_train=62)
+    unfiltered = enumerate_space(space, n_configs=80)
+    assert kept is not None and len(kept) < len(unfiltered)
+    assert all(
+        n_params("pcr", cell, n_train=62) <= PARAMS_PER_ROW * 62 for cell in kept
+    )

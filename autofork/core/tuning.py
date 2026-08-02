@@ -12,6 +12,7 @@ estimator, so one manual ladder serves both tiers.
 """
 from __future__ import annotations
 
+import itertools
 import math
 from dataclasses import dataclass
 
@@ -302,6 +303,75 @@ def suggest_config(
             # counts, which the ladder owns. Fail loudly rather than guess.
             raise ValueError(f"{spec.name}: cannot sample kind {spec.kind!r}")
     return config
+
+
+def enumerate_space(
+    specs: tuple[HyperparamSpec, ...],
+    n_configs: int,
+    fixed: dict | None = None,
+    tier: str | None = None,
+    n_train: int | None = None,
+) -> tuple[dict, ...] | None:
+    """Every distinct configuration, when the space is finite and small enough.
+
+    `None` when it is not — any continuous parameter, an empty space, or a cell
+    count over `n_configs`. The caller then samples exactly as before.
+
+    When every ticked parameter is a choice and the whole space fits inside the
+    budget, sampling it would be strictly worse: TPE would draw duplicates, and
+    "Trying 5 configurations" over a space with 2 possibilities reads as a bug.
+
+    This path deliberately bypasses Optuna, and the reason is `depends_on`, not
+    a limitation of the samplers. `GridSampler` and `BruteForceSampler` both do
+    cover every cell exactly once under ask-and-tell. What rules them out is
+    that a grid must be declared up front as a flat dict of value lists, while
+    `suggest_config` draws conditionally: a grid would count
+    `head=linear × alpha=1e-3` and `head=linear × alpha=1e-2` as two cells when
+    they are one model — the exact duplication `depends_on` exists to prevent —
+    so the promised count and the run count would diverge. Enumerating here
+    reuses the rule `suggest_config` already implements, so the count shown is
+    the count run.
+
+    `tier` and `n_train` apply the parameter ceiling for the same reason: a cell
+    over it is skipped by `quick_tune`, so counting it would overstate the run.
+    """
+    if not specs or any(spec.kind != "choice" for spec in specs):
+        return None
+
+    fixed = fixed or {}
+    ceiling = (
+        PARAMS_PER_ROW * n_train
+        if tier is not None and n_train and budget_applies(tier, n_train)
+        else None
+    )
+    cells: list[dict] = []
+    seen: set[tuple] = set()
+    for values in itertools.product(*(spec.choices for spec in specs)):
+        config: dict = {}
+        for spec, value in zip(specs, values):
+            if spec.depends_on is not None:
+                parent, wanted = spec.depends_on
+                # Declaration order guarantees a searched parent is already in
+                # `config`; otherwise it is a form value, or the schema default.
+                parent_value = config.get(
+                    parent, fixed.get(parent, _default_of(parent))
+                )
+                if parent_value not in wanted:
+                    config[spec.name] = spec.default
+                    continue
+            config[spec.name] = value
+        key = tuple(config[spec.name] for spec in specs)
+        if key in seen:
+            # Two draws differing only in a value neither model reads.
+            continue
+        seen.add(key)
+        if ceiling is not None and n_params(tier, config, n_train=n_train) > ceiling:
+            continue
+        cells.append(config)
+        if len(cells) > n_configs:
+            # Bigger than the budget: there is no exhaustive run to promise.
+            return None
+    return tuple(cells)
 
 
 @dataclass(frozen=True)
