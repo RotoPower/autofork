@@ -42,11 +42,17 @@ def studio(qtbot):
     dialog.set_matrix(fake_matrix(), seed=42)
     dialog.model_panel.set_tier("hybrid-mlp-cnn")
     dialog.model_panel.set_values({"epochs": 50})
-    # set_matrix sizes the budget to the row count (80 rows -> 15 configs, 22
-    # trials), which is far more than these tests need. 5 is the panel's floor:
-    # ladder(5) -> 5 + 1 + 1 = 7 trials.
-    dialog.model_panel.configs_edit.setText("5")
     return dialog
+
+
+def small_space(dialog):
+    """Open the toggle over `batch_size` alone: 4 cells, enumerated, 6 trials.
+
+    The budget is derived now, so a search is shortened by ticking less rather
+    than by typing a smaller number.
+    """
+    dialog.model_panel.set_tuning(True)
+    dialog.model_panel.search_checks["lr"].setChecked(False)
 
 
 def train_once(dialog):
@@ -308,12 +314,16 @@ def test_a_finished_search_hands_back_single_values(studio):
     assert "lr_low" not in studio.model_panel.editors
 
 
-def test_the_search_uses_the_panel_budget_not_a_constant(studio):
-    """The dead-code fix, end to end: the ladder gets what the field says."""
-    studio.model_panel.set_tuning(True)
-    studio.model_panel.configs_edit.setText("6")
+def test_the_search_spends_the_derived_budget_not_a_constant(studio):
+    """End to end: the ladder gets the number the ticked space earns.
+
+    Read before the search, not after: a finished search closes the toggle, and
+    a closed toggle costs the tier default rather than the space just spent.
+    """
+    small_space(studio)
+    budget = studio.model_panel.configs
     tune_once(studio)
-    assert studio.last_tuning_result.configs == 6
+    assert studio.last_tuning_result.configs == budget == 4
 
 
 def test_the_search_covers_only_the_ticked_parameters(studio):
@@ -364,11 +374,11 @@ def test_a_closed_toggle_searches_the_tier_default(studio):
 
 
 def test_a_tuned_attempt_records_the_space_it_came_from(studio):
-    studio.model_panel.set_tuning(True)
+    small_space(studio)
     tune_once(studio)
     train_once(studio)
     assert studio.last_attempt_record.search_space
-    assert studio.last_attempt_record.configs == 5
+    assert studio.last_attempt_record.configs == 4
 
 
 def test_a_manual_attempt_records_no_space(studio):
@@ -385,14 +395,18 @@ def test_a_pcr_search_runs_from_the_studio(qtbot):
     assert dialog.model_panel.tier == "pcr"
 
     dialog.model_panel.set_tuning(True)
-    # Explicit, so an 80-row fixture does not run the row-scaled budget.
-    dialog.model_panel.configs_edit.setText("5")
+    # Ticking less, not typing less: `whiten` and `scaler` are six cells, which
+    # enumerate and run whole on PCR's single flat rung. Not `poly_degree` —
+    # its degree-2 cells carry 672 parameters against this fixture's 640-row
+    # ceiling, so they are pruned and the count would be 2, not 6.
+    for name, check in dialog.model_panel.search_checks.items():
+        check.setChecked(name in ("whiten", "scaler"))
     dialog._start_tuning(direct=True)
 
     result = dialog.last_tuning_result
     assert result is not None
     assert result.tier == "pcr"
-    assert len(result.trials) == 5
+    assert len(result.trials) == 6
     # The toggle closes and the winner lands in ordinary value editors.
     assert dialog.model_panel.tuning is False
     assert dialog.model_panel.values() == result.hyperparams
@@ -404,11 +418,12 @@ def test_the_search_summary_counts_configurations_not_epochs(qtbot):
     qtbot.addWidget(dialog)
     dialog.set_matrix(fake_matrix(), seed=42)
     dialog.model_panel.set_tuning(True)
-    dialog.model_panel.configs_edit.setText("5")
+    for name, check in dialog.model_panel.search_checks.items():
+        check.setChecked(name in ("whiten", "scaler"))
     dialog._start_tuning(direct=True)
 
     summary = dialog.tune_status.text()
-    assert "5 configs" in summary
+    assert "6 trials" in summary
     assert "epochs" not in summary
     dialog.shutdown()
 
@@ -419,8 +434,8 @@ def test_a_pinned_head_survives_the_search(qtbot):
     qtbot.addWidget(dialog)
     dialog.set_matrix(fake_matrix(), seed=42)
     dialog.model_panel.set_tuning(True)
-    dialog.model_panel.configs_edit.setText("5")
-    dialog.model_panel.search_checks["head"].setChecked(False)
+    for name, check in dialog.model_panel.search_checks.items():
+        check.setChecked(name in ("whiten", "scaler"))
     editor = dialog.model_panel.editors["head"]
     editor.setCurrentIndex(editor.findData("ridge"))
     dialog._start_tuning(direct=True)
