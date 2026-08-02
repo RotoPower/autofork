@@ -447,7 +447,6 @@ def quick_tune(
     # None means the tier's default. Either way these are plain HyperparamSpec
     # objects, which is why suggest_config below needs no change at all.
     specs = search_specs(tier) if specs is None else specs
-    rungs = ladder(n_configs, tier)
     # A preference, not a mandate: only prune over-parameterised configurations
     # when the tier has at least one that fits, else the filter would starve the
     # search (see budget_applies).
@@ -456,6 +455,15 @@ def quick_tune(
         if n_train is not None and budget_applies(tier, n_train)
         else None
     )
+    # A finite all-choice space small enough to run whole: every cell runs once
+    # and nothing is sampled. `cells` is already ceiling-filtered, so its length
+    # is the count the search honours — and the count reported back.
+    cells = enumerate_space(
+        specs, n_configs, fixed=fixed, tier=tier, n_train=n_train
+    )
+    if cells is not None:
+        n_configs = len(cells)
+    rungs = ladder(n_configs, tier)
     total = sum(size for size, _ in rungs)
     epoch_key = TIER_ROLES[tier]["epochs"] if is_iterative(tier) else None
 
@@ -469,7 +477,14 @@ def quick_tune(
         scored: list[tuple[float, dict]] = []
         available = n_configs if rung_number == 1 else len(survivors)
         for position in range(min(size, available)):
-            if rung_number == 1:
+            if rung_number == 1 and cells is not None:
+                # Enumerated: the cell is already chosen and already known to
+                # fit the ceiling, so there is no sampler to ask and nothing to
+                # tell. When every cell will be tried, there is nothing left to
+                # model.
+                ask = None
+                config = cells[position]
+            elif rung_number == 1:
                 # Ask and tell one at a time, so each configuration is chosen
                 # in light of the previous ones' scores. Asking for all twelve
                 # up front would leave TPE nothing to model.

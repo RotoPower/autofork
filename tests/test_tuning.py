@@ -718,3 +718,53 @@ def test_enumeration_skips_cells_over_the_parameter_ceiling():
     assert all(
         n_params("pcr", cell, n_train=62) <= PARAMS_PER_ROW * 62 for cell in kept
     )
+
+
+def enumerable_matrix(n=60):
+    """Rows and targets in the shape quick_tune expects, small enough to be fast."""
+    rng = np.random.default_rng(0)
+    X = rng.uniform(0, 100, size=(n, 10))
+    y = np.column_stack([X[:, 0] * 1.5 + 10, X[:, 1] * 0.8 + 5])
+    return X, y
+
+
+def test_an_enumerated_search_runs_every_cell_exactly_once():
+    """"All 4 combinations" is a promise, so each must run and none twice."""
+    X, y = enumerable_matrix()
+    specs = {spec.name: spec for spec in searchable_specs("pcr")}
+    space = (specs["whiten"], specs["poly_degree"])
+
+    result = quick_tune("pcr", X, y, seed=0, n_configs=20, specs=space)
+
+    seen = [
+        (record.hyperparams["whiten"], record.hyperparams["poly_degree"])
+        for record in result.trials
+    ]
+    assert len(seen) == 4
+    assert len(set(seen)) == 4
+
+
+def test_an_enumerated_search_reports_the_count_it_ran():
+    """The budget was 20; the space has 4 cells, so 4 is the honest number."""
+    X, y = enumerable_matrix()
+    specs = {spec.name: spec for spec in searchable_specs("pcr")}
+    space = (specs["whiten"], specs["poly_degree"])
+
+    result = quick_tune("pcr", X, y, seed=0, n_configs=20, specs=space)
+    assert result.configs == 4
+
+
+def test_a_sampled_search_keeps_its_budget_and_its_draws():
+    """The sampled path is unchanged."""
+    X, y = enumerable_matrix()
+    specs = {spec.name: spec for spec in searchable_specs("pcr")}
+    space = (specs["n_components"], specs["alpha"])
+
+    result = quick_tune("pcr", X, y, seed=0, n_configs=6, specs=space)
+    assert result.configs == 6
+    assert len(result.trials) == 6
+
+
+def test_enumeration_replaces_the_first_rung_only():
+    """The ladder is untouched: 4 cells on an iterative tier still promote."""
+    assert ladder(4, "hybrid-mlp-cnn") == ((4, 25), (1, 50), (1, 100))
