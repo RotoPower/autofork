@@ -30,16 +30,16 @@ from autofork.core.hyperparams import (
     is_searchable,
     n_params,
     narrow,
-    search_unit,
     searchable_specs,
     specs_for,
     validate_hyperparams,
 )
 from autofork.core.tuning import (
-    TUNE_CONFIGS,
     WARN_SECONDS,
-    configs_for_rows,
+    configs_for_space,
+    enumerate_space,
     estimate_seconds,
+    search_specs,
 )
 from autofork.ui.theme import COLORS
 
@@ -66,11 +66,6 @@ _RANGE_FIELD_MIN_PX = 60
 # How far a ticked parameter's choice row sits under its tick. Enough to read as
 # subordinate, small enough that `head`'s three choices stay on one line.
 _SEARCH_INDENT_PX = 8
-
-# Below this, every TPE draw is random startup (TPE_STARTUP_TRIALS = 4), so the
-# search stops being a search. Above the ceiling is `tuning.MAX_CONFIGS`.
-MIN_CONFIGS = 5
-MAX_CONFIGS_FIELD = 80
 
 
 class _TierCombo(QComboBox):
@@ -269,22 +264,17 @@ class ModelPanel(QWidget):
         # closing the toggle deletes the checkboxes, so they cannot remember it.
         self._ticked: dict[str, bool] = {}
 
-        self.configs_edit = QLineEdit(str(TUNE_CONFIGS))
-        self.configs_edit.setToolTip(
-            f"Configurations to screen on the first rung "
-            f"({MIN_CONFIGS}-{MAX_CONFIGS_FIELD})."
-        )
-        self.configs_edit.textChanged.connect(self._refresh_estimate)
-        # The budget and the button that spends it, on one line. They appear and
-        # disappear together and are read together, and stacking them cost the
-        # form 43 px of the height it is short of.
+        # The button that spends the budget. It shared this line with a
+        # "Configs" label and an edit box until the number stopped being the
+        # engineer's to type: it is derived from the ticked space now, and
+        # reported by the sentence in `estimate_label` just below. The row
+        # survives so `set_enabled_inputs` and `_refresh_search_controls` still
+        # have one thing to freeze and hide.
         self.configs_row = QWidget()
         configs_layout = QHBoxLayout(self.configs_row)
         configs_layout.setContentsMargins(0, 0, 0, 0)
         configs_layout.setSpacing(6)
-        configs_layout.addWidget(QLabel("Configs"))
-        configs_layout.addWidget(self.configs_edit, 1)
-        configs_layout.addWidget(self.btn_tune)
+        configs_layout.addWidget(self.btn_tune, 1)
         self.estimate_label = QLabel("")
         self.estimate_label.setObjectName("Eyebrow")
         self.estimate_label.setWordWrap(True)
@@ -347,12 +337,43 @@ class ModelPanel(QWidget):
 
     @property
     def configs(self) -> int:
-        """The screening budget. Falls back rather than raising — the estimate
-        label redraws on every keystroke and must survive a half-typed number."""
+        """The screening budget, derived from the space that will be searched.
+
+        There is no field. The engineer had no way to choose this number —
+        answering it well needed TPE's startup behaviour and how much of a space
+        a given sample count covers — and the default it used to carry was scaled
+        to the matrix, so ticking four more parameters did not move it.
+        """
+        return self._search_budget()[0]
+
+    def _search_budget(self) -> tuple[int, bool]:
+        """(configurations, whether that is every combination there is).
+
+        Falls back rather than raising: the estimate redraws on every keystroke
+        and must survive a half-typed range, which `search_space` reports as an
+        error only when Run search is actually pressed.
+        """
+        if not is_searchable(self.tier):
+            return 0, False
         try:
-            return int(float(self.configs_edit.text().strip()))
-        except ValueError:
-            return TUNE_CONFIGS
+            space = self.search_space()
+        except HyperparamError:
+            space = None
+        if space is None:
+            # A closed toggle means the tier default, which is what the search
+            # will run — so it is what the estimate must cost.
+            space = search_specs(self.tier)
+        budget = configs_for_space(space, self._rows)
+        cells = enumerate_space(
+            space,
+            budget,
+            fixed=self.fixed_values(),
+            tier=self.tier,
+            n_train=self._rows,
+        )
+        if cells is None:
+            return budget, False
+        return len(cells), True
 
     @property
     def can_search(self) -> bool:
@@ -404,16 +425,6 @@ class ModelPanel(QWidget):
         """
         if not self.tuning:
             return None
-        text = self.configs_edit.text().strip()
-        try:
-            n_configs = int(float(text))
-        except ValueError:
-            raise HyperparamError("configs", "Configs must be a number") from None
-        if not MIN_CONFIGS <= n_configs <= MAX_CONFIGS_FIELD:
-            raise HyperparamError(
-                "configs",
-                f"Configs must be between {MIN_CONFIGS} and {MAX_CONFIGS_FIELD}",
-            )
 
         narrowed = []
         for spec in searchable_specs(self.tier):
@@ -596,16 +607,13 @@ class ModelPanel(QWidget):
         self._refresh_estimate()
 
     def set_rows(self, n_rows: int | None) -> None:
-        """Record the training row count, size the search budget to it, and
-        redraw the parameter advisory.
+        """Record the training row count, then redraw the budget and the advisory.
 
-        The budget default is `configs_for_rows`, which until now never reached
-        the ladder: the dialog pinned it to the TUNE_CONFIGS constant and the
-        worker only row-scaled when that value was falsy.
+        Rows scale the derived budget rather than setting it; they no longer
+        write a number into a field, because there is no field.
         """
         self._rows = n_rows
-        if n_rows:
-            self.configs_edit.setText(str(configs_for_rows(n_rows)))
+        self._refresh_estimate()
         self._refresh_advisory()
 
     def _refresh_advisory(self) -> None:
@@ -670,15 +678,21 @@ class ModelPanel(QWidget):
         self._refresh_estimate()
 
     def _refresh_estimate(self) -> None:
+        """A plain sentence above the button that spends it. No input to get wrong."""
         if not is_searchable(self.tier):
             return
-        unit = search_unit(self.tier)
+        count, exhaustive = self._search_budget()
+        trying = (
+            f"Trying all {count} combinations"
+            if exhaustive
+            else f"Trying {count} configurations"
+        )
         if self._rate is None:
-            self.estimate_label.setText(f"{self.configs} configs · estimating…")
+            self.estimate_label.setText(f"{trying} · estimating…")
             self.estimate_label.setStyleSheet(f"color:{COLORS['signal_blue']};")
             return
-        seconds = estimate_seconds(self._rate, self.configs, self.tier)
-        text = f"{self.configs} configs · ≈ {seconds:.0f} s ({unit}s)"
+        seconds = estimate_seconds(self._rate, count, self.tier)
+        text = f"{trying} · ≈ {seconds:.0f} s"
         if seconds > WARN_SECONDS:
             # A warning that fires on a 12-second job trains engineers to
             # ignore it, so it only appears once the measured cost earns it.

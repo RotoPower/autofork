@@ -437,14 +437,14 @@ def test_the_panel_offers_tuning_with_no_estimate_yet(qtbot):
     panel = tuning_panel(qtbot)
     panel.set_tuning(True)
     assert panel.btn_tune.text() == "Run search"
-    assert "12 configs" in panel.estimate_label.text()
+    assert "Trying 14 configurations" in panel.estimate_label.text()
 
 
 def test_a_measured_rate_becomes_a_seconds_estimate(qtbot):
     panel = tuning_panel(qtbot)
-    panel.set_rate(0.02)  # 700 epoch-units -> about 14 s
-    assert "14 s" in panel.estimate_label.text()
-    assert "12 configs" in panel.estimate_label.text()
+    panel.set_rate(0.02)  # 750 epoch-units -> about 15 s
+    assert "15 s" in panel.estimate_label.text()
+    assert "Trying 14 configurations" in panel.estimate_label.text()
 
 
 def test_a_short_estimate_starts_tuning_on_the_first_click(qtbot):
@@ -813,41 +813,60 @@ def test_ticking_a_parameter_re_enables_the_search(qtbot):
     assert panel.btn_tune.isEnabled()
 
 
-def test_the_config_count_defaults_to_the_row_scaled_budget(qtbot):
-    """The dead-code fix: 78 rows means 15 configurations, not the constant 12."""
+def test_the_budget_is_derived_from_the_ticked_space(qtbot):
+    """The field is gone: the number follows what the engineer ticked."""
+    panel = ModelPanel()
+    qtbot.addWidget(panel)
+    panel.set_rows(78)
+    panel.set_tuning(True)
+    assert not hasattr(panel, "configs_edit")
+    assert panel.configs == 20  # PCR's default space: n_components, head, alpha
+
+
+def test_ticking_another_parameter_raises_the_budget(qtbot):
+    """The complaint that started this: four more ticks moved nothing."""
+    panel = ModelPanel()
+    qtbot.addWidget(panel)
+    panel.set_rows(78)
+    panel.set_tuning(True)
+    before = panel.configs
+    panel.search_checks["poly_degree"].setChecked(True)
+    assert panel.configs > before
+
+
+def test_a_closed_toggle_costs_the_tier_default_space(qtbot):
+    """No space defined means the default one, which is what the search runs."""
     panel = ModelPanel()
     qtbot.addWidget(panel)
     panel.set_tier("hybrid-mlp-cnn")
     panel.set_rows(78)
-    assert panel.configs == 15
+    assert panel.configs == 14
 
 
-def test_the_estimate_follows_the_config_count(qtbot):
-    panel = searching_panel(qtbot)
-    panel.set_rate(0.02)
-    panel.configs_edit.setText("30")
-    assert "30 configs" in panel.estimate_label.text()
+def test_a_half_typed_range_never_breaks_the_budget(qtbot):
+    """The estimate redraws on every keystroke, so it must not raise."""
+    panel = ModelPanel()
+    qtbot.addWidget(panel)
+    panel.set_tier("hybrid-mlp-cnn")
+    panel.set_rows(78)
+    panel.set_tuning(True)
+    panel.editors["lr_low"].setText("")
+    assert panel.configs > 0
 
 
-def test_a_config_count_below_the_tpe_startup_is_rejected(qtbot):
-    """Below ~5 every draw is TPE's random startup, so the search would be a
-    random search wearing a Bayesian label."""
-    panel = searching_panel(qtbot)
-    panel.configs_edit.setText("2")
-    with pytest.raises(HyperparamError) as excinfo:
-        panel.search_space()
-    assert excinfo.value.field == "configs"
+def test_a_small_space_is_reported_as_every_combination(qtbot):
+    """"Trying 5 configurations" over a 4-cell space would read as a bug."""
+    panel = ModelPanel()
+    qtbot.addWidget(panel)
+    panel.set_tier("hybrid-mlp-cnn")
+    panel.set_rows(78)
+    panel.set_tuning(True)
+    panel.search_checks["lr"].setChecked(False)  # leaves batch_size: 4 cells
+    assert panel.configs == 4
+    assert "all 4 combinations" in panel.estimate_label.text()
 
 
-def test_a_config_count_above_the_ceiling_is_rejected(qtbot):
-    panel = searching_panel(qtbot)
-    panel.configs_edit.setText("500")
-    with pytest.raises(HyperparamError) as excinfo:
-        panel.search_space()
-    assert excinfo.value.field == "configs"
-
-
-def test_a_running_search_freezes_the_toggle_and_the_budget(qtbot):
+def test_a_running_search_freezes_the_toggle_and_the_button(qtbot):
     """The toggle rebuilds the form, so it must not move while a worker runs."""
     panel = searching_panel(qtbot)
     panel.set_enabled_inputs(False)
