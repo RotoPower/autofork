@@ -164,6 +164,119 @@ def test_a_second_result_replaces_the_first(qtbot):
     assert dialog.table.rowCount() == 2
 
 
+def full_pcr_trials(scores):
+    """Trials over the *whole* PCR space — the widest the table ever gets, and
+    the case where the Loss column was pushed off the right edge."""
+    specs = specs_for("pcr")
+    trials = []
+    for i, score in enumerate(scores, start=1):
+        values = {
+            spec.name: spec.choices[i % len(spec.choices)] if spec.choices
+            else 1.09e-04 * i
+            for spec in specs
+        }
+        trials.append(trial(i, score, values, rung=0, epochs_run=0))
+    return trials
+
+
+def laid_out(qtbot, dialog, width=900):
+    """Show the dialog and let Qt settle, before measuring any column.
+
+    Not optional. An unshown table reports section widths from a stretch over
+    its unlaid-out viewport -- measured 126 px for a Loss column that becomes
+    76 px the moment the window is on screen. Every width assertion here passed
+    on the *unfixed* widget until this call was added.
+    """
+    dialog.show()
+    qtbot.waitExposed(dialog)
+    dialog.resize(width, 600)
+    qtbot.wait(50)
+    return dialog
+
+
+def loss_geometry(dialog):
+    """Where the Loss column sits and how much room its widest value has."""
+    table = dialog.table
+    header = table.horizontalHeader()
+    column = column_of(dialog, LOSS)
+    metrics = table.fontMetrics()
+    widest = max(
+        (metrics.horizontalAdvance(table.item(row, column).text())
+         for row in range(table.rowCount())),
+        default=0,
+    )
+    return {
+        "width": header.sectionSize(column),
+        "right_edge": header.sectionViewportPosition(column)
+        + header.sectionSize(column),
+        "viewport": table.viewport().width(),
+        "widest_text": widest,
+    }
+
+
+def test_the_loss_column_holds_its_widest_number(qtbot):
+    """The reported defect: on a full PCR space the loss was unreadable.
+
+    Two causes, and this pins the width one. `ResizeToContents` fits the values
+    a given search happened to produce, so a run of 0.0012 losses sized the
+    column to 76 px and left 3 px of slack for the 1.09648e-04 the next run
+    writes into the same column. Asserted against a scientific-notation set,
+    because `:g` switches to it below 1e-4 and that is the widest form.
+    """
+    dialog = laid_out(
+        qtbot,
+        window(qtbot, pcr_result(full_pcr_trials(
+            [1.09648e-04 / n for n in range(1, 13)]
+        ))),
+    )
+    geometry = loss_geometry(dialog)
+    slack = geometry["width"] - geometry["widest_text"]
+    assert slack >= 12, f"loss column has {slack} px of slack"
+
+
+def test_the_loss_column_keeps_its_width_across_searches(qtbot):
+    """A column that resizes to each search's values is a column whose fit is
+    luck. Same window, two searches, losses of very different magnitudes."""
+    dialog = laid_out(
+        qtbot, window(qtbot, pcr_result(full_pcr_trials([213.4 + n for n in range(6)])))
+    )
+    first = loss_geometry(dialog)["width"]
+    dialog.set_result(pcr_result(full_pcr_trials([1.09648e-06 * n for n in range(1, 7)])))
+    qtbot.wait(50)
+    assert loss_geometry(dialog)["width"] == first
+
+
+def test_the_loss_column_stays_on_screen_on_a_full_search_space(qtbot):
+    """The position cause. Loss used to be the *last* column, so where it landed
+    depended on how many parameters were ticked — on a full PCR space that put
+    it at x=780 in a 584 px viewport, scrolling the very number the rows are
+    ranked by out of sight. It now sits beside the rank.
+    """
+    dialog = laid_out(
+        qtbot,
+        window(qtbot, pcr_result(full_pcr_trials(
+            [1.09648e-04 / n for n in range(1, 13)]
+        ))),
+        width=640,
+    )
+    geometry = loss_geometry(dialog)
+    assert geometry["right_edge"] <= geometry["viewport"], (
+        f"loss ends at {geometry['right_edge']} in a "
+        f"{geometry['viewport']} px viewport"
+    )
+
+
+def test_loss_precedes_the_hyperparameters_on_both_tiers(qtbot):
+    """It is the value every other cell exists to explain, and the only one
+    whose column must not move when the search space changes."""
+    for tier in ("pcr", "hybrid-mlp-cnn"):
+        columns = trial_columns(tier)
+        first_param = min(
+            columns.index(spec.label) for spec in specs_for(tier)
+        )
+        assert columns.index(LOSS) < first_param, tier
+
+
 def test_an_empty_search_renders_without_a_winner(qtbot):
     """Nothing produces this today, but `ranked[0]` on an empty list would be
     an IndexError in a window whose whole job is to report."""

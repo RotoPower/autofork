@@ -38,6 +38,19 @@ WINNER = "★"
 # Where a numeric cell stashes the value it sorts on, beside the text it shows.
 SORT_ROLE = Qt.UserRole
 
+# The widest string `:g` can put in the Loss column, used to give that column a
+# floor instead of letting it fit whatever this particular search produced.
+# `ResizeToContents` measures the values in hand: a run whose losses are all
+# 0.0012 sizes the column to 76 px, and the next run's 1.09648e-04 -- same
+# column, same window -- then has 3 px of slack that any DPI scaling erases.
+# Sizing to the format's own worst case makes the column stable across searches.
+WIDEST_LOSS = "-1.23457e-05"
+
+# Breathing room around that string: Qt's own cell margins plus enough that the
+# number is not touching the column edge. Measured, not guessed -- the header
+# label "Loss" is far narrower than the values, so the header cannot supply it.
+LOSS_PADDING = 24
+
 
 def trial_columns(tier: str) -> tuple[str, ...]:
     """Header labels for `tier`, in the order the table lays them out.
@@ -51,12 +64,20 @@ def trial_columns(tier: str) -> tuple[str, ...]:
     `Rung` and `Epochs` appear only for an iterative tier. A closed-form trial
     carries 0 in both (the ladder is one flat rung there), and a column of zeros
     invites the reader to work out what it means when the answer is "nothing".
+
+    **`Loss` comes before the hyperparameters, not after them.** It used to be
+    last, which made it the one column whose position depended on how many
+    parameters the engineer ticked -- on a full PCR space that put it at x=780 in
+    a 584 px viewport, so the number the table is *sorted by* was the first thing
+    to scroll out of sight. It is also the value every other cell exists to
+    explain, so it reads better next to the rank: "1st, trial 5, loss 0.0012,
+    with these settings".
     """
     columns = [BEST, RANK, TRIAL]
     if is_iterative(tier):
         columns += [RUNG, EPOCHS]
-    columns += [spec.label for spec in specs_for(tier)]
     columns.append(LOSS)
+    columns += [spec.label for spec in specs_for(tier)]
     return tuple(columns)
 
 
@@ -202,6 +223,21 @@ class SearchResultsDialog(QDialog):
             for column, label in enumerate(columns):
                 self.table.setItem(row, column, self._cell(cells[label]))
         self.table.setSortingEnabled(True)
+        self._widen_loss(columns)
+
+    def _widen_loss(self, columns: tuple[str, ...]) -> None:
+        """Hold the Loss column open for the widest number `:g` can write.
+
+        `ResizeToContents` fits the values this search happened to produce, so
+        the column's width moves between searches and can land a few pixels
+        above the text it holds. `Fixed` at a measured floor keeps it steady and
+        legible whatever the losses turn out to be.
+        """
+        index = columns.index(LOSS)
+        header = self.table.horizontalHeader()
+        header.setSectionResizeMode(index, QHeaderView.Fixed)
+        width = self.table.fontMetrics().horizontalAdvance(WIDEST_LOSS)
+        header.resizeSection(index, width + LOSS_PADDING)
 
     @staticmethod
     def _cell(value) -> QTableWidgetItem:

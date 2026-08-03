@@ -365,6 +365,19 @@ Its fallback compares `text()` and must **never** call `super().__lt__` — that
 re-enters the Python override through PySide6's binding and kills the process with
 an access violation. No `core/` module changed.
 
+**`Loss` sits before the hyperparameters, at a fixed width.** It shipped last and
+stretched, which made it unreadable two ways at once on a full PCR space (11
+columns). *Position:* being last, its x depended on how many parameters were
+ticked — measured at x=780 in a 584 px viewport, so the number the rows are
+**ranked by** was the first to scroll away. *Width:* `stretchLastSection` gave it
+the leftover, 76 px against 73 px of text, and `ResizeToContents` fits the values
+one search happened to produce — a run of `0.0012` losses sizes the column so the
+next run's `1.09648e-04` has 8 px of slack. `_widen_loss` sets that column `Fixed`
+at `WIDEST_LOSS` + `LOSS_PADDING` (94 px), stable across searches and tiers.
+**A width assertion must show the dialog first**: an unlaid-out table reports a
+stretched 126 px that collapses to 76 px on screen, and every width test here
+passed on the unfixed widget until `laid_out()` was added.
+
 *The chart drew nothing after a search:* not caused by searching. A search fills
 the form with its winner, which **pins `n_components`**, and `PCRRegressor.fit()`
 then evaluates one candidate and emits one `EpochUpdate` (verified: `"auto"` → 10,

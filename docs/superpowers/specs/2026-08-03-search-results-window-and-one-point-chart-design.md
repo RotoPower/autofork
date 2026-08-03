@@ -175,6 +175,14 @@ one with least to draw, but it is not the one that should be squeezed.
 - The caption costs the canvas the same number of pixels at 320 px and at 420 px of
   chart height. Two heights, not one: a single height cannot distinguish a fixed
   cost from a proportional one, and the defect was that the cost was proportional.
+- The `Loss` column holds its widest formatted value with room to spare, keeps that
+  width across two searches of very different magnitude, and stays inside the
+  viewport on a full PCR space at 640 px. **Every one of these must show the dialog
+  before measuring** — an unlaid-out `QTableWidget` reports a stretch over its
+  unlaid-out viewport (126 px for a column that becomes 76 px once shown), which is
+  why these tests passed against the unfixed widget until a `laid_out()` helper was
+  added. Verified failing on both the original widget and on a reorder-only variant,
+  so the position fix and the width fix are each pinned by the test written for it.
 - The existing `test_a_search_reports_its_best_configurations` moves from
   `tune_status` to the window.
 
