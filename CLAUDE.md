@@ -375,7 +375,15 @@ invisible. Setting Components to 4 by hand reproduces it with no search involved
 `flush()` captions a finished one-point run. The caption keys off `self._unit`, so
 only a closed-form tier can reach it — **a future third progress unit needs this
 revisited** — and it is worded about what was plotted, not why, because a sweep the
-engineer *stopped* after one candidate lands there too. See
+engineer *stopped* after one candidate lands there too. That caption label is the
+**second occupant of the 260 px chart floor** the 2026-07-29 width work established,
+so it carries explicit size policies: a `FigureCanvasQTAgg` defaults to `Preferred`
+(it will not claim surplus) and a word-wrapped `QLabel` to `Minimum` (it will), so
+the caption grew with the dialog — 54 px to draw 16 px of text at 320 px, 160 px of
+canvas lost at 420 px — while the plot stayed at its hint. `Fixed` on the label plus
+`Expanding` on the canvas makes the caption a constant ~22 px strip. A test asserts
+the cost at **two** heights, because one height cannot tell a fixed cost from a
+proportional one. See
 `docs/superpowers/specs/2026-08-03-search-results-window-and-one-point-chart-design.md`.
 
 ## What AutoFork Is

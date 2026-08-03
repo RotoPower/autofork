@@ -622,6 +622,34 @@ def test_clear_removes_the_caption(qtbot):
     assert chart.caption_text == ""
 
 
+def test_the_caption_costs_the_plot_a_fixed_strip_not_a_share(qtbot):
+    """Surplus height belongs to the plot, not to one line of text.
+
+    The canvas defaults to `Preferred` and a word-wrapped QLabel to `Minimum`,
+    so before the policies were set the caption grew with the widget -- 54 px to
+    draw 16 px of text at 320 px -- while the canvas sat at its 260 px hint.
+    Asserted at two heights because one height cannot tell a fixed cost from a
+    proportional one.
+    """
+    def canvas_height(points, height):
+        chart = LiveLossChart()
+        qtbot.addWidget(chart)
+        chart.set_progress_unit("component")
+        chart.show()
+        qtbot.waitExposed(chart)
+        chart.resize(600, height)
+        for k in range(1, points + 1):
+            chart.append(EpochUpdate(epoch=k, train_loss=1.0 / k, val_loss=1.0, lr=0.0))
+        chart.flush()
+        qtbot.wait(50)
+        assert bool(chart.caption_text) == (points == 1)
+        return chart._canvas.height()
+
+    costs = [canvas_height(5, h) - canvas_height(1, h) for h in (320, 420)]
+    assert costs[0] == costs[1], f"caption cost grows with height: {costs}"
+    assert costs[0] < 40, f"caption takes {costs[0]} px for one line of text"
+
+
 def test_the_banner_uses_the_tier_unit_in_its_detail_line(qtbot):
     banner = VerdictBanner()
     qtbot.addWidget(banner)

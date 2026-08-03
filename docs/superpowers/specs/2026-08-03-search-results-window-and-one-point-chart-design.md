@@ -146,6 +146,17 @@ would need this revisited.
 what Train *does*, not merely what it shows, and would cost ten fits where one
 was asked for.
 
+**The caption pays for itself out of a fixed strip.** It is the second occupant of
+the 260 px chart floor from the 2026-07-29 width work, and by default it would have
+been the *greedy* one: a `FigureCanvasQTAgg` is `Preferred` vertically, so it does
+not claim surplus, while a word-wrapped `QLabel` is `Minimum`, so it does. Measured
+before the fix — 54 px of label to draw 16 px of text at 320 px of chart, and 160 px
+of canvas surrendered at 420 px, with the plot pinned to its 260 px hint throughout.
+`QSizePolicy.Fixed` on the label and `Expanding` on the canvas invert that: the
+caption becomes a constant ~22 px strip and every further pixel goes to the plot
+(230 px of plot area at 320 px, against 192 px before). The one-point case is the
+one with least to draw, but it is not the one that should be squeezed.
+
 ## Testing
 
 - `tune_status` holds one line after a search, and its height stays within a few
@@ -161,6 +172,9 @@ was asked for.
   marker is *visible*, not on `get_marker()` directly: matplotlib normalises a
   `None` marker to the **string** `'None'`, so comparing against Python's `None`
   passes for the wrong reason.
+- The caption costs the canvas the same number of pixels at 320 px and at 420 px of
+  chart height. Two heights, not one: a single height cannot distinguish a fixed
+  cost from a proportional one, and the defect was that the cost was proportional.
 - The existing `test_a_search_reports_its_best_configurations` moves from
   `tune_status` to the window.
 

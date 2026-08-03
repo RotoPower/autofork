@@ -6,7 +6,7 @@ import time
 
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
-from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QLabel, QSizePolicy, QVBoxLayout, QWidget
 
 from autofork.ui.theme import COLORS
 
@@ -38,6 +38,7 @@ class LiveLossChart(QWidget):
         self._figure = Figure(figsize=(5, 2.6), tight_layout=True)
         self._axes = self._figure.add_subplot(111)
         self._canvas = FigureCanvasQTAgg(self._figure)
+        self._canvas.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         # A floor, not a preference. Axis labels, ticks and legend cost a fixed
         # ~110px whatever the widget height, so below the figure's own 260px the
         # plot area collapses to a sliver. The canvas has no minimum of its own,
@@ -52,6 +53,15 @@ class LiveLossChart(QWidget):
         self._caption_label.setObjectName("Eyebrow")
         self._caption_label.setWordWrap(True)
         self._caption_label.setVisible(False)
+        # Surplus height belongs to the plot, not to one line of text. Measured:
+        # the canvas defaults to `Preferred` (it will not take surplus) and a
+        # word-wrapped QLabel to `Minimum` (it will), so at 320 px the caption
+        # took 54 px to draw 16 px of text and the canvas stayed at its 260 px
+        # hint. `Fixed` holds the label to its wrapped height; `Expanding` gives
+        # the canvas what is left.
+        caption_policy = self._caption_label.sizePolicy()
+        caption_policy.setVerticalPolicy(QSizePolicy.Fixed)
+        self._caption_label.setSizePolicy(caption_policy)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
