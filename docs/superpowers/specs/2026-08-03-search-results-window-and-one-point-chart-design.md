@@ -73,10 +73,16 @@ Then a table: one row per trial, best first, the winner marked with `★` in a
 `Best` column.
 
 **Columns are derived from the schema, not from the data.** `#` (rank), `Trial`
-(the search-order index), one column per hyperparameter in `specs_for(tier)`
-declaration order, then `Loss`. For an iterative tier, `Rung` and `Epochs` follow
-`Trial`; a closed-form tier carries `0` in both, so they are omitted rather than
-rendered as a column of zeros.
+(the search-order index), `Loss`, then one column per hyperparameter in
+`specs_for(tier)` declaration order. For an iterative tier, `Rung` and `Epochs`
+follow `Trial`; a closed-form tier carries `0` in both, so they are omitted rather
+than rendered as a column of zeros.
+
+`Loss` sits before the hyperparameters rather than after them. Last, it was the
+one column whose position depended on how many parameters the engineer ticked —
+on a full PCR space that put it at x=780 in a 584 px viewport, so the number the
+table is *sorted by* was the first thing to scroll out of sight. It is also the
+value every other cell exists to explain, so it reads better beside the rank.
 
 Schema order rather than the key order of `trial.hyperparams`: `suggest_config`
 writes a dependent parameter's key only on the branch that draws it, so key order
@@ -94,10 +100,34 @@ an access violation (verified on PySide6 6.x, Windows). Floats display through
 the same `:g` rule `format_trial` uses, so a log-drawn `1.09648e-04` stays
 legible instead of becoming `0.000110`.
 
-Widths use `QHeaderView.ResizeToContents` with a stretched last section.
-`AttemptTable`'s computed-width machinery exists because that table is squeezed
-into a fixed pane beside a chart; a resizable 900 px window has no such
-constraint, and importing that complexity here would be cargo.
+Widths use `QHeaderView.ResizeToContents`, with **no stretched last section** and
+`Loss` held at a fixed floor. `AttemptTable`'s computed-width machinery exists
+because that table is squeezed into a fixed pane beside a chart; a window sized to
+the widest table it can show has no such constraint, and importing that complexity
+here would be cargo.
+
+`stretchLastSection` looks like the obvious default and is wrong here, because it
+does not only stretch: once the columns sum past the viewport it **squeezes** the
+last section instead of leaving it alone. Two defects came out of that. It first
+left `Loss` — then the last column — 76 px for 73 px of text, and after `Loss`
+moved to the front it handed the same squeeze to `Polynomial`: 42 px for a 68 px
+header, centre-elided, so the header showed its own middle and read `yno`. Off, a
+column too wide for the window is reached by scrolling to it whole.
+
+`Loss` additionally takes `QHeaderView.Fixed` at the width of `WIDEST_LOSS`
+(`-1.23457e-05`) plus 24 px. `ResizeToContents` fits the values one search
+happened to produce, so a run of `0.0012` losses sizes the column to 76 px and the
+next run's `1.09648e-04` — same column, same window — has 3 px of slack that any
+DPI scaling erases. Sizing to the format's own worst case makes the column stable
+across searches rather than lucky within one.
+
+The default size is `min(1200, avail − 40) × min(600, avail − 60)`, clamped to the
+screen the way `main_window.py` does. 900 px was chosen before the columns were
+measured: a full PCR space is 11 columns summing to 1147 px, so the window
+scrolled horizontally on the very case it exists for. **These widths only
+reproduce with the app's stylesheet applied** — the theme gives the header a
+larger font, and unthemed the same space sums to 856 px in an 856 px viewport,
+where nothing is squeezed at all.
 
 `format_trial` and `top_trials` stay in `core/tuning.py` unchanged — both are
 still tested there, and `format_trial` remains the one-line form. **No `core/`
@@ -183,6 +213,15 @@ one with least to draw, but it is not the one that should be squeezed.
   why these tests passed against the unfixed widget until a `laid_out()` helper was
   added. Verified failing on both the original widget and on a reorder-only variant,
   so the position fix and the width fix are each pinned by the test written for it.
+- No column is narrower than its own header label, at 640 / 700 / 900 / 1200 px on
+  both tiers, and the window's default size fits a full search space without
+  scrolling. Clipping is measured with the **header's** font metrics, not the
+  table's — the theme gives the two different sizes and the header is the wider.
+  **Both tests build the dialog with `build_qss()` applied**, for the same reason
+  `laid_out()` exists: unthemed, a full PCR space sums to 856 px in an 856 px
+  viewport, nothing is squeezed, and both tests passed against the unfixed widget.
+  With the theme they fail on it, reporting `Polynomial` clipped at 640 px and
+  1059 px of columns in an 848 px viewport.
 - The existing `test_a_search_reports_its_best_configurations` moves from
   `tune_status` to the window.
 

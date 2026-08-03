@@ -374,9 +374,21 @@ the leftover, 76 px against 73 px of text, and `ResizeToContents` fits the value
 one search happened to produce — a run of `0.0012` losses sizes the column so the
 next run's `1.09648e-04` has 8 px of slack. `_widen_loss` sets that column `Fixed`
 at `WIDEST_LOSS` + `LOSS_PADDING` (94 px), stable across searches and tiers.
-**A width assertion must show the dialog first**: an unlaid-out table reports a
-stretched 126 px that collapses to 76 px on screen, and every width test here
-passed on the unfixed widget until `laid_out()` was added.
+**`stretchLastSection` does not only stretch.** Once the columns sum past the
+viewport it **squeezes** the last section, which is where both the Loss width
+above and its sequel came from: moving Loss to the front handed the squeeze to
+`Polynomial`, 42 px for a 68 px header, and a `QHeaderView` elides **centred** —
+so the header showed its own middle and read `yno`. It is now off, and the window
+opens at `min(1200, avail−40)` rather than 900, because a full PCR space is
+1147 px and scrolled on the very case the window exists for. Reaching a wide
+column by scrolling to it whole beats being shown a squeezed one.
+
+**A width assertion must show the dialog first, and dress it in `build_qss()`.**
+An unlaid-out table reports a stretched 126 px that collapses to 76 px on screen,
+and unthemed the PCR columns sum to 856 px in an 856 px viewport where nothing is
+squeezed at all — the theme's larger header font is what pushes them to 1059 px.
+Every width test here passed on the *unfixed* widget until each of those was
+added, in turn.
 
 *The chart drew nothing after a search:* not caused by searching. A search fills
 the form with its winner, which **pins `n_components`**, and `PCRRegressor.fit()`

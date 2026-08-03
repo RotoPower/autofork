@@ -7,6 +7,7 @@ from PySide6.QtCore import Qt
 
 from autofork.core.hyperparams import specs_for
 from autofork.core.tuning import TrialRecord, TuningResult
+from autofork.ui.theme import build_qss
 from autofork.ui.widgets.training_studio.search_results import (
     BEST,
     LOSS,
@@ -49,8 +50,18 @@ def three_pcr_trials():
 
 
 def window(qtbot, result):
+    """A dialog wearing the app's own stylesheet.
+
+    Not decoration. The theme gives the header a larger font, and every width
+    finding here lives or dies on that: unthemed, a full PCR space sums to
+    856 px in an 856 px viewport, so nothing is squeezed and the clipping tests
+    pass on the unfixed widget. Themed, the same space sums to 1059 px and
+    `Polynomial` is squeezed to 42 px -- the reported defect.
+    """
     dialog = SearchResultsDialog()
     qtbot.addWidget(dialog)
+    dialog.setStyleSheet(build_qss())
+    dialog.ensurePolished()
     dialog.set_result(result)
     return dialog
 
@@ -164,10 +175,11 @@ def test_a_second_result_replaces_the_first(qtbot):
     assert dialog.table.rowCount() == 2
 
 
-def full_pcr_trials(scores):
-    """Trials over the *whole* PCR space — the widest the table ever gets, and
-    the case where the Loss column was pushed off the right edge."""
-    specs = specs_for("pcr")
+def full_trials(scores, tier="pcr"):
+    """Trials over the *whole* space of `tier` — the widest the table ever gets,
+    and the case both column defects showed up on."""
+    specs = specs_for(tier)
+    iterative = tier != "pcr"
     trials = []
     for i, score in enumerate(scores, start=1):
         values = {
@@ -175,8 +187,32 @@ def full_pcr_trials(scores):
             else 1.09e-04 * i
             for spec in specs
         }
-        trials.append(trial(i, score, values, rung=0, epochs_run=0))
+        trials.append(trial(
+            i, score, values,
+            rung=(i % 3) + 1 if iterative else 0,
+            epochs_run=25 if iterative else 0,
+        ))
     return trials
+
+
+def full_pcr_trials(scores):
+    return full_trials(scores, "pcr")
+
+
+def full_result(scores, tier):
+    """One TuningResult over the whole space of `tier`."""
+    trials = full_trials(scores, tier)
+    best = min(trials, key=lambda record: record.score)
+    return TuningResult(
+        tier=tier,
+        hyperparams=best.hyperparams,
+        score=best.score,
+        trials=trials,
+        units_run=len(trials),
+        cancelled=False,
+        search_space=tuple(spec.name for spec in specs_for(tier)),
+        configs=len(trials),
+    )
 
 
 def laid_out(qtbot, dialog, width=900):
@@ -192,6 +228,22 @@ def laid_out(qtbot, dialog, width=900):
     dialog.resize(width, 600)
     qtbot.wait(50)
     return dialog
+
+
+def clipped_headers(dialog, tier):
+    """Header labels whose column is too narrow to show them whole.
+
+    Measured with the *header's* font metrics, not the table's: the theme gives
+    the two different sizes, and the header is the wider of them.
+    """
+    header = dialog.table.horizontalHeader()
+    metrics = header.fontMetrics()
+    return [
+        label
+        for index, label in enumerate(trial_columns(tier))
+        if metrics.elidedText(label, Qt.ElideRight, header.sectionSize(index) - 8)
+        != label
+    ]
 
 
 def loss_geometry(dialog):
@@ -275,6 +327,45 @@ def test_loss_precedes_the_hyperparameters_on_both_tiers(qtbot):
             columns.index(spec.label) for spec in specs_for(tier)
         )
         assert columns.index(LOSS) < first_param, tier
+
+
+def test_no_column_is_squeezed_narrower_than_its_own_header(qtbot):
+    """The reported defect: `Polynomial` read as "yno".
+
+    `stretchLastSection` does not only stretch. When the columns sum past the
+    viewport it **squeezes** the last one, and moving `Loss` off the end handed
+    that squeeze to `Polynomial` -- 42 px for a 68 px header, centre-elided, so
+    the header showed its own middle. Asserted at four widths including one far
+    narrower than the default, because the squeeze only appears once the total
+    exceeds the viewport.
+    """
+    scores = [1.09648e-04 / n for n in range(1, 13)]
+    for tier in ("pcr", "hybrid-mlp-cnn"):
+        for width in (640, 700, 900, 1200):
+            dialog = laid_out(
+                qtbot, window(qtbot, full_result(scores, tier)), width=width
+            )
+            assert clipped_headers(dialog, tier) == [], f"{tier} at {width} px"
+
+
+def test_the_window_opens_wide_enough_for_a_full_search_space(qtbot):
+    """A window that always scrolls on the case it exists for is a window sized
+    for a different case. The full PCR space is 11 columns; the default was
+    900 px against the ~1147 px they need."""
+    scores = [1.09648e-04 / n for n in range(1, 13)]
+    for tier in ("pcr", "hybrid-mlp-cnn"):
+        dialog = window(qtbot, full_result(scores, tier))
+        dialog.show()
+        qtbot.waitExposed(dialog)
+        qtbot.wait(80)          # no resize: this is the size an engineer gets
+        table = dialog.table
+        columns = trial_columns(tier)
+        needed = sum(
+            table.horizontalHeader().sectionSize(i) for i in range(len(columns))
+        )
+        assert needed <= table.viewport().width(), (
+            f"{tier} needs {needed} px in a {table.viewport().width()} px viewport"
+        )
 
 
 def test_an_empty_search_renders_without_a_winner(qtbot):

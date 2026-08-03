@@ -6,6 +6,10 @@ form from 514 px to 386 px -- the rail has one stretching child, so every pixel
 the report took came out of the form the 2026-08-02 width work spent a whole
 spec fitting. Here it has room to show every trial rather than the top three.
 
+Column widths are the whole reason this module is fussier than it looks: the
+table is at its widest on a full PCR search space, which is exactly the case an
+engineer reaches it from. See `_widen_loss` and the header setup in `__init__`.
+
 Renders whatever `set_result` is handed; owns no search state. That is what
 makes it testable without running a search.
 """
@@ -124,7 +128,15 @@ class SearchResultsDialog(QDialog):
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self.setWindowTitle("AutoFork — Search Results")
-        self.resize(900, 600)
+        # Measured against the widest table this window can show: a full PCR
+        # search space is 11 columns summing to 1147 px, so the old 900 px
+        # default scrolled horizontally on the very case the window exists for.
+        # Clamped to the screen the same way `main_window.py` does, because a
+        # default wider than the display is worse than one that scrolls.
+        available = self.screen().availableGeometry()
+        self.resize(
+            min(1200, available.width() - 40), min(600, available.height() - 60)
+        )
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 20, 20, 20)
@@ -159,11 +171,18 @@ class SearchResultsDialog(QDialog):
         self.table.setSelectionBehavior(QTableWidget.SelectRows)
         # ResizeToContents, not AttemptTable's computed widths: that machinery
         # exists because the attempt table is squeezed into a fixed pane beside
-        # a chart. A resizable 900px window has no such constraint.
+        # a chart. A resizable window sized to the widest table it can show has
+        # no such constraint.
         self.table.horizontalHeader().setSectionResizeMode(
             QHeaderView.ResizeToContents
         )
-        self.table.horizontalHeader().setStretchLastSection(True)
+        # Stretching the last section is wrong here, and not only cosmetically:
+        # when the columns sum past the viewport `stretchLastSection` *squeezes*
+        # the last one rather than leaving it alone. On the full PCR space that
+        # left `Polynomial` 42 px for a 68 px header, and a centred elide shows
+        # a header's middle -- so the column read "yno". The engineer scrolls to
+        # a column that is whole instead.
+        self.table.horizontalHeader().setStretchLastSection(False)
         self.table.setSortingEnabled(True)
         layout.addWidget(self.table, 1)
 
