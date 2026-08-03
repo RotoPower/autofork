@@ -6,13 +6,21 @@ import time
 
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
-from PySide6.QtWidgets import QVBoxLayout, QWidget
+from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
 from autofork.ui.theme import COLORS
 
 # Redraws are throttled: 200 epochs of full redraws would starve the GUI thread
 # without making the curve any more readable.
 REDRAW_INTERVAL_S = 0.1
+
+# Above this many points the series is drawn as a bare line. At or below it every
+# point gets a marker, because a short series is a set of measurements rather
+# than a trend -- and a *one*-point series drawn as a line is invisible, which is
+# what a pinned `n_components` produces: matplotlib's default marker is 'None',
+# so a single point renders as a line with no segments and the axes come up
+# empty. A 200-epoch run stays a clean line; 200 markers would be a smear.
+MARKER_LIMIT = 30
 
 
 class LiveLossChart(QWidget):
@@ -22,6 +30,7 @@ class LiveLossChart(QWidget):
         self._train: list[float] = []
         self._val: list[float] = []
         self._last_draw = 0.0
+        self._caption = ""
         # Renamed per tier: an epoch loop reports epochs, a closed-form sweep
         # reports components. Both arrive through the same EpochUpdate.
         self._unit = "epoch"
@@ -36,9 +45,18 @@ class LiveLossChart(QWidget):
         # unreadable. The table degrades gracefully instead -- it scrolls.
         self.setMinimumHeight(int(self._figure.get_figheight() * self._figure.dpi))
 
+        # Under the plot rather than inside it: the note explains why the axes
+        # hold a single dot, and text drawn on axes that are themselves nearly
+        # empty reads as a failed render.
+        self._caption_label = QLabel("")
+        self._caption_label.setObjectName("Eyebrow")
+        self._caption_label.setWordWrap(True)
+        self._caption_label.setVisible(False)
+
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self._canvas)
+        layout.addWidget(self._caption_label)
         self._render_empty("Pick a model and press Train to see the loss curve.")
 
     @property
@@ -49,6 +67,11 @@ class LiveLossChart(QWidget):
     def progress_unit(self) -> str:
         return self._unit
 
+    @property
+    def caption_text(self) -> str:
+        """The note under the plot, or "" when there is nothing to explain."""
+        return self._caption
+
     def set_progress_unit(self, word: str) -> None:
         """Name one reported step — "epoch" for an epoch loop, "component" for
         a closed-form sweep. Affects the axis label and the waiting message."""
@@ -58,6 +81,7 @@ class LiveLossChart(QWidget):
         self._epochs, self._train, self._val = [], [], []
         self._attempt = n
         self._last_draw = 0.0
+        self._set_caption("")
         self._render_empty(f"Attempt {n} — waiting for the first {self._unit}…")
 
     def append(self, update) -> None:
@@ -72,11 +96,40 @@ class LiveLossChart(QWidget):
             self._redraw()
 
     def flush(self) -> None:
-        """Force the final redraw, so the last epochs are never left off."""
+        """Force the final redraw, so the last epochs are never left off.
+
+        The caption is set here rather than in `append`: only a finished run
+        knows it reported one point and no more.
+        """
         self._redraw()
+        self._set_caption(self._pinned_note())
+
+    def _pinned_note(self) -> str:
+        """Why a finished sweep has a single point, when it does.
+
+        Deliberately about what was plotted, not about why. A sweep the engineer
+        **stopped** after its first candidate lands here too, and "pinned to 1"
+        would be a false claim about that run.
+
+        Keyed off `self._unit`, which `progress_unit(tier)` sets, so no epoch
+        loop can reach this -- only a closed-form tier reports "component". A
+        future third unit would need this revisited.
+        """
+        if len(self._epochs) != 1 or self._unit != "component":
+            return ""
+        return (
+            f"One component fitted (k = {self._epochs[0]}) — no sweep to plot. "
+            "Set Components to 'auto' for the full curve."
+        )
+
+    def _set_caption(self, text: str) -> None:
+        self._caption = text
+        self._caption_label.setText(text)
+        self._caption_label.setVisible(bool(text))
 
     def clear(self) -> None:
         self._epochs, self._train, self._val = [], [], []
+        self._set_caption("")
         self._render_empty("Pick a model and press Train to see the loss curve.")
 
     def _render_empty(self, message: str) -> None:
@@ -94,8 +147,17 @@ class LiveLossChart(QWidget):
             self._canvas.draw_idle()
             return
         self._axes.set_axis_on()
-        self._axes.plot(self._epochs, self._train, label="train", linewidth=1.4)
-        self._axes.plot(self._epochs, self._val, label="validation", linewidth=1.4)
+        # A short series is a set of measurements, not a trend, and a one-point
+        # series drawn as a bare line has no segments to draw at all.
+        marker = "o" if len(self._epochs) <= MARKER_LIMIT else None
+        self._axes.plot(
+            self._epochs, self._train, label="train", linewidth=1.4,
+            marker=marker, markersize=4,
+        )
+        self._axes.plot(
+            self._epochs, self._val, label="validation", linewidth=1.4,
+            marker=marker, markersize=4,
+        )
         self._axes.set_xlabel(self._unit, fontsize=8)
         self._axes.set_ylabel("loss", fontsize=8)
         self._axes.tick_params(labelsize=8)

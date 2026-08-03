@@ -344,6 +344,40 @@ curiosity; restorable later as an advanced setting whose default is the derived
 number. See
 `docs/superpowers/specs/2026-08-02-automatic-search-budget-design.md`.
 
+Search results pop out; the one-point curve becomes visible (2026-08-03): two
+defects met in the same minute, unrelated in cause. *The report crowded the rail
+out:* `_on_tuned` dropped a five-line block into `tune_status`, a word-wrapped
+label in the 280 px rail, where it wrapped to nine lines — measured 16 px → 144 px,
+taking `ModelPanel` from 514 px to 386 px. The rail has exactly one stretching
+child, so every pixel came out of the form the 2026-08-02 width work spent a spec
+fitting. `tune_status` now keeps **one line** and the detail moves behind a
+`Search results…` button into `SearchResultsDialog` — 900 × 600, non-modal, built
+lazily and reused, one row per trial rather than the old top three. Columns come
+from `specs_for(tier)` **declaration order, never a union over rows**:
+`suggest_config` writes a dependent parameter's key only on the branch that draws
+it, so key order genuinely varies between trials of one search. `Rung`/`Epochs`
+appear only for an iterative tier. The button and line survive Train and further
+Trains — the engineer re-reads the search precisely while judging the attempt that
+used it — and `reset()` clears both. **`setData(Qt.EditRole, float)` does not make
+a `QTableWidget` column sort numerically**: `QTableWidgetItem.__lt__` compares
+DisplayRole, so `NumericItem` overrides `__lt__` against a float in `Qt.UserRole`.
+Its fallback compares `text()` and must **never** call `super().__lt__` — that
+re-enters the Python override through PySide6's binding and kills the process with
+an access violation. No `core/` module changed.
+
+*The chart drew nothing after a search:* not caused by searching. A search fills
+the form with its winner, which **pins `n_components`**, and `PCRRegressor.fit()`
+then evaluates one candidate and emits one `EpochUpdate` (verified: `"auto"` → 10,
+`n_components=4` → 1). matplotlib's default `marker='None'` renders a one-element
+series as a line with no segments — axes, ticks and legend all draw, the data is
+invisible. Setting Components to 4 by hand reproduces it with no search involved.
+`live_chart.py` now plots `marker="o"` at or below `MARKER_LIMIT = 30` points, and
+`flush()` captions a finished one-point run. The caption keys off `self._unit`, so
+only a closed-form tier can reach it — **a future third progress unit needs this
+revisited** — and it is worded about what was plotted, not why, because a sweep the
+engineer *stopped* after one candidate lands there too. See
+`docs/superpowers/specs/2026-08-03-search-results-window-and-one-point-chart-design.md`.
+
 ## What AutoFork Is
 
 Desktop **analysis and recommendation** app (PySide6) for a front-fork durability
@@ -410,7 +444,8 @@ autofork/
 │   │       ├── model_panel.py        # stages 1-2: tier + schema-driven HP form
 │   │       ├── live_chart.py         # stage 3: loss curve, one point per epoch
 │   │       ├── verdict_banner.py     # stage 4: verdict + baseline gate
-│   │       └── attempt_table.py      # attempt history
+│   │       ├── attempt_table.py      # attempt history
+│   │       └── search_results.py     # pop-out per-trial table for one search
 │   └── main_window.py   # F1–F4 layout + worker wiring + CSV/Excel export
 ├── app.py               # QApplication bootstrap
 └── __main__.py          # entry point (poetry run autofork)

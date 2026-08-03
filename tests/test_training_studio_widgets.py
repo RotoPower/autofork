@@ -531,6 +531,97 @@ def test_the_chart_defaults_to_epochs(qtbot):
     assert chart._axes.get_xlabel() == "epoch"
 
 
+def markers(chart):
+    """Whether each plotted line draws a visible marker.
+
+    Not the raw `get_marker()`: matplotlib normalises a `None` marker to the
+    *string* `'None'`, so comparing against Python's None silently passes for
+    the wrong reason.
+    """
+    return [
+        line.get_marker() not in (None, "None", "", " ")
+        for line in chart._axes.get_lines()
+    ]
+
+
+def test_a_one_point_series_is_drawn_with_visible_markers(qtbot):
+    """The defect: a pinned `n_components` reports one point, and matplotlib's
+    default marker of 'None' draws it as a line with no segments."""
+    chart = LiveLossChart()
+    qtbot.addWidget(chart)
+    chart.set_progress_unit("component")
+    chart.start_attempt(1)
+    chart.append(EpochUpdate(epoch=4, train_loss=1.0, val_loss=1.0, lr=0.0))
+    chart.flush()
+    assert markers(chart) == [True, True]
+
+
+def test_a_long_series_stays_a_bare_line(qtbot):
+    """200 markers would be a smear; a 200-epoch run is a trend, not a set of
+    measurements."""
+    chart = LiveLossChart()
+    qtbot.addWidget(chart)
+    chart.start_attempt(1)
+    for epoch in range(1, 61):
+        chart.append(update(epoch, 1.0 / epoch))
+    chart.flush()
+    assert markers(chart) == [False, False]
+
+
+def test_a_pinned_component_fit_says_why_there_is_one_point(qtbot):
+    chart = LiveLossChart()
+    qtbot.addWidget(chart)
+    chart.set_progress_unit("component")
+    chart.start_attempt(1)
+    chart.append(EpochUpdate(epoch=4, train_loss=1.0, val_loss=1.0, lr=0.0))
+    chart.flush()
+    assert "k = 4" in chart.caption_text
+    assert "auto" in chart.caption_text
+
+
+def test_a_swept_component_run_gets_no_caption(qtbot):
+    chart = LiveLossChart()
+    qtbot.addWidget(chart)
+    chart.set_progress_unit("component")
+    chart.start_attempt(1)
+    for k in range(1, 6):
+        chart.append(EpochUpdate(epoch=k, train_loss=1.0 / k, val_loss=1.0, lr=0.0))
+    chart.flush()
+    assert chart.caption_text == ""
+
+
+def test_a_one_epoch_run_gets_no_component_caption(qtbot):
+    """The caption keys off the unit, so no epoch loop can reach it."""
+    chart = LiveLossChart()
+    qtbot.addWidget(chart)
+    chart.start_attempt(1)
+    chart.append(update(1))
+    chart.flush()
+    assert chart.caption_text == ""
+
+
+def test_the_next_attempt_clears_the_caption(qtbot):
+    chart = LiveLossChart()
+    qtbot.addWidget(chart)
+    chart.set_progress_unit("component")
+    chart.start_attempt(1)
+    chart.append(EpochUpdate(epoch=4, train_loss=1.0, val_loss=1.0, lr=0.0))
+    chart.flush()
+    chart.start_attempt(2)
+    assert chart.caption_text == ""
+
+
+def test_clear_removes_the_caption(qtbot):
+    chart = LiveLossChart()
+    qtbot.addWidget(chart)
+    chart.set_progress_unit("component")
+    chart.start_attempt(1)
+    chart.append(EpochUpdate(epoch=4, train_loss=1.0, val_loss=1.0, lr=0.0))
+    chart.flush()
+    chart.clear()
+    assert chart.caption_text == ""
+
+
 def test_the_banner_uses_the_tier_unit_in_its_detail_line(qtbot):
     banner = VerdictBanner()
     qtbot.addWidget(banner)

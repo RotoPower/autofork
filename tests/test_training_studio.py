@@ -11,6 +11,11 @@ from autofork.core.training import AttemptRecord, ConvergenceVerdict
 from autofork.ui.widgets.training_studio.attempt_table import COLUMNS
 from autofork.ui.widgets.training_studio.dialog import STAGES, TrainingStudioDialog
 
+# What the 280 px rail leaves the status label once margins are taken, measured
+# on the running dialog. The wrap happens at this width, not at the label's own
+# sizeHint, which reports the unwrapped line.
+RAIL_LABEL_WIDTH = 223
+
 
 def fake_matrix(n=80):
     rng = np.random.default_rng(0)
@@ -221,13 +226,86 @@ def test_a_search_reports_its_trials(studio):
 
 
 def test_a_search_reports_its_best_configurations(studio):
-    """The skill's deliverable: metrics for the top configurations, not just
-    the one that won."""
+    """The skill's deliverable: metrics for every configuration, not just the
+    one that won. It moved out of the rail and into its own window."""
     tune_once(studio)
-    text = studio.tune_status.text()
-    assert "Best configurations:" in text
-    assert text.count("loss") >= 3
-    assert "lr=" in text
+    studio._show_results()
+    table = studio._results_window.table
+    assert table.rowCount() == len(studio.last_tuning_result.trials)
+    columns = [
+        table.horizontalHeaderItem(c).text() for c in range(table.columnCount())
+    ]
+    assert "Loss" in columns
+    assert "Learning rate" in columns
+
+
+def test_the_search_report_leaves_the_rail_one_line(studio):
+    """The regression this window exists to fix: the five-line report wrapped
+    to nine in a 280 px rail and took that height out of the form.
+
+    Asserted through `heightForWidth` at the width the rail actually gives the
+    label, because that is what wraps -- `sizeHint` reports the unwrapped line
+    and would pass on text three times too wide.
+
+    The reference is taken with short text on this same label, not on the empty
+    one it starts as: an empty QLabel has nothing to wrap and answers -1.
+    """
+    label = studio.tune_status
+    label.setText("Search done")
+    one_line = label.heightForWidth(RAIL_LABEL_WIDTH)
+    assert one_line > 0
+    tune_once(studio)
+    assert "\n" not in label.text()
+    assert label.heightForWidth(RAIL_LABEL_WIDTH) == one_line
+
+
+def test_the_results_button_appears_only_once_there_is_a_search(studio):
+    assert studio.btn_results.isVisible() is False
+    tune_once(studio)
+    assert studio.btn_results.isVisibleTo(studio) is True
+
+
+def test_the_results_button_survives_training(studio):
+    """The engineer re-reads the search precisely while judging the attempt
+    that used it, so Train must not take the button away."""
+    tune_once(studio)
+    train_once(studio)
+    train_once(studio)
+    assert studio.btn_results.isVisibleTo(studio) is True
+
+
+def test_reset_takes_the_results_button_away(studio):
+    tune_once(studio)
+    studio.reset()
+    assert studio.btn_results.isVisible() is False
+
+
+def test_the_results_window_is_built_once_and_reused(studio):
+    tune_once(studio)
+    assert studio._results_window is None
+    studio._show_results()
+    first = studio._results_window
+    studio._show_results()
+    assert studio._results_window is first
+
+
+def test_closing_the_studio_closes_the_results_window(studio):
+    """A non-modal child outlives its parent's close unless told otherwise."""
+    tune_once(studio)
+    studio._show_results()
+    studio.close()
+    assert studio._results_window.isVisible() is False
+
+
+def test_a_second_search_refills_the_open_window(studio):
+    """The window is not rebuilt, so it has to be refilled."""
+    tune_once(studio)
+    studio._show_results()
+    small_space(studio)
+    tune_once(studio)
+    assert studio._results_window.table.rowCount() == len(
+        studio.last_tuning_result.trials
+    )
 
 
 def test_a_search_does_not_count_as_an_attempt(studio):

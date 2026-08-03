@@ -31,9 +31,17 @@ the moment a search finishes.
 `tune_status` keeps one line. The detail moves behind a button.
 
 ```
-Search done · 20 trials · press Train
+Search done · 20 trials
 [ Search results… ]
 ```
+
+**One line means measured at the width the rail gives it**, which is 223 px, not
+the label's own `sizeHint` (that reports the unwrapped line and would pass on
+text three times too wide). The old form measured 456 px and wrapped to three;
+`Search done · 148 trials` is 182 px at the worst case. Both the spent-units
+figure and "press Train" are dropped from the line — the first is in the
+window's own summary, and the second is said better by the button beside it and
+by Train becoming enabled.
 
 `TuningResult` already carries everything the detail view needs — `trials`,
 `units_run`, `cancelled`, `search_space`, `configs` — so nothing new is computed.
@@ -75,10 +83,16 @@ writes a dependent parameter's key only on the branch that draws it, so key orde
 genuinely varies between trials of one search, and a union over rows would
 shuffle the columns.
 
-**Numeric columns sort numerically.** `setData(Qt.DisplayRole, float)`, not a
-formatted string — `setSortingEnabled(True)` over text would rank `0.01212` above
-`0.0203`. Floats display through the same `:g` rule `format_trial` uses, so a
-log-drawn `1.09648e-04` stays legible instead of becoming `0.000110`.
+**Numeric columns sort numerically**, through a `QTableWidgetItem` subclass whose
+`__lt__` compares a float stashed in `Qt.UserRole`. Text sorting would rank
+`0.09` above `0.5` above `10`; `setData(Qt.EditRole, float)` does **not** fix it —
+measured, `QTableWidgetItem.__lt__` compares DisplayRole and nothing consults
+EditRole to sort. The fallback for a cell with no key compares `text()` rather
+than calling `super().__lt__`: delegating to the C++ base from a Python override
+re-enters the override through PySide6's binding and takes the process down with
+an access violation (verified on PySide6 6.x, Windows). Floats display through
+the same `:g` rule `format_trial` uses, so a log-drawn `1.09648e-04` stays
+legible instead of becoming `0.000110`.
 
 Widths use `QHeaderView.ResizeToContents` with a stretched last section.
 `AttemptTable`'s computed-width machinery exists because that table is squeezed
@@ -143,7 +157,10 @@ was asked for.
   sorts numerically.
 - A PCR tier shows no `Rung`/`Epochs` columns; the hybrid tier shows both.
 - `LiveLossChart` plots visible markers for a one-point series, and reports the
-  pinned-component caption; a long series keeps `marker='None'`.
+  pinned-component caption; a long series draws none. Asserted on whether the
+  marker is *visible*, not on `get_marker()` directly: matplotlib normalises a
+  `None` marker to the **string** `'None'`, so comparing against Python's `None`
+  passes for the wrong reason.
 - The existing `test_a_search_reports_its_best_configurations` moves from
   `tune_status` to the window.
 

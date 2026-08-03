@@ -23,15 +23,14 @@ from autofork.core.hyperparams import (
     is_iterative,
     is_searchable,
     progress_unit,
-    search_unit,
     suggest_next,
 )
 from autofork.core.training import AttemptRecord
-from autofork.core.tuning import format_trial, top_trials
 from autofork.ui.theme import BADGE_STATES, amber_style
 from autofork.ui.widgets.training_studio.attempt_table import AttemptTable
 from autofork.ui.widgets.training_studio.live_chart import LiveLossChart
 from autofork.ui.widgets.training_studio.model_panel import ModelPanel
+from autofork.ui.widgets.training_studio.search_results import SearchResultsDialog
 from autofork.ui.widgets.training_studio.verdict_banner import VerdictBanner
 from autofork.workers.training_worker import TrainingWorker
 
@@ -72,6 +71,7 @@ class TrainingStudioDialog(QDialog):
         self._next_source = "manual"
         self._last_record = None
         self._last_tuning = None
+        self._results_window = None
         self._probed = False
         self._build_ui()
         self._start_worker()
@@ -103,9 +103,16 @@ class TrainingStudioDialog(QDialog):
         self.btn_stop.setEnabled(False)
         self.btn_stop.clicked.connect(self._on_stop)
 
+        # One line, and it stays one line. The five-line report this replaced
+        # wrapped to nine in a 280 px rail and took 128 px straight out of the
+        # hyperparameter form, the rail's only stretching child.
         self.tune_status = QLabel("")
         self.tune_status.setObjectName("Eyebrow")
         self.tune_status.setWordWrap(True)
+
+        self.btn_results = QPushButton("Search results…")
+        self.btn_results.setVisible(False)
+        self.btn_results.clicked.connect(self._show_results)
 
         # Side by side, not stacked: they are one pair — start and interrupt —
         # and stacking spent 45 px of rail height that the hyperparameter form
@@ -122,6 +129,7 @@ class TrainingStudioDialog(QDialog):
         rail.addWidget(self.model_panel, 1)
         rail.addLayout(actions)
         rail.addWidget(self.tune_status)
+        rail.addWidget(self.btn_results)
         rail_host = QWidget()
         rail_host.setLayout(rail)
         rail_host.setFixedWidth(280)
@@ -284,6 +292,11 @@ class TrainingStudioDialog(QDialog):
         self.chart.clear()
         self.banner.clear()
         self.tune_status.setText("")
+        # The button goes with the result it opens. The window itself is kept
+        # and refilled by the next search, rather than rebuilt.
+        self.btn_results.setVisible(False)
+        if self._results_window is not None:
+            self._results_window.close()
         self.btn_use.setEnabled(False)
         self._refresh_stages()
 
@@ -417,22 +430,39 @@ class TrainingStudioDialog(QDialog):
         self.model_panel.set_tuning(False)
         self.model_panel.set_values(result.hyperparams)
         self._next_source = "tuned"
-        ending = "stopped early" if result.cancelled else "done"
-        # A closed-form search spends whole configurations, not epochs.
-        unit = search_unit(result.tier)
-        # The top configurations, not just the winner: a winning loss says
-        # nothing without the runners-up beside it to show the spread.
-        lines = [
-            f"Search {ending} · {len(result.trials)} trials · "
-            f"{result.units_run} {unit}s · press Train to use it",
-            "Best configurations:",
-        ]
-        lines += [
-            f"  {position}. {format_trial(record)}"
-            for position, record in enumerate(top_trials(result), start=1)
-        ]
-        self.tune_status.setText("\n".join(lines))
+        ending = "stopped" if result.cancelled else "done"
+        # Short enough to stay on one line, measured rather than eyeballed: the
+        # rail gives this label 223 px, and "Search done · 148 trials" is 182 px
+        # while the old "· 700 epochs · press Train to use it" form was 456 px
+        # and wrapped to three. The spent-units figure and the call to press
+        # Train both moved -- the first into the window's own summary, the
+        # second into the button and the enabled Train beside it.
+        self.tune_status.setText(
+            f"Search {ending} · {len(result.trials)} trials"
+        )
+        # The per-trial detail lives behind this button. It survives Train and
+        # further Trains: the engineer is judging the attempt that used the
+        # search precisely when they most want to re-read it.
+        self.btn_results.setVisible(True)
+        if self._results_window is not None:
+            self._results_window.set_result(result)
         self._set_training(False)
+
+    def _show_results(self) -> None:
+        """Open the detail window, building it on first use.
+
+        Lazily, and reused thereafter -- the same shape as `MatrixCloudDialog`
+        and `TrainingReportDialog`. A Studio the engineer never searches with
+        never pays for the table.
+        """
+        if self._last_tuning is None:
+            return
+        if self._results_window is None:
+            self._results_window = SearchResultsDialog(self)
+            self._results_window.set_result(self._last_tuning)
+        self._results_window.show()
+        self._results_window.raise_()
+        self._results_window.activateWindow()
 
     def _on_rate(self, seconds_per_epoch: float) -> None:
         self.model_panel.set_rate(seconds_per_epoch)
@@ -482,6 +512,14 @@ class TrainingStudioDialog(QDialog):
             self.thread.wait(5000)
 
     def closeEvent(self, event) -> None:
-        """Stop any run in flight and join the thread before the window goes."""
+        """Stop any run in flight and join the thread before the window goes.
+
+        The results window goes with it. A non-modal child is not closed by its
+        parent closing, and a table of trials left on screen over a shut Studio
+        reads as a live view of a search that is no longer there -- the same
+        reason `main_window` closes its own two pop-outs.
+        """
+        if self._results_window is not None:
+            self._results_window.close()
         self.shutdown()
         super().closeEvent(event)
