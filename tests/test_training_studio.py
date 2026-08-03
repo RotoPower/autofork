@@ -465,6 +465,29 @@ def test_a_manual_attempt_records_no_space(studio):
     assert studio.last_attempt_record.configs is None
 
 
+def test_a_pinned_component_count_still_draws_a_visible_curve(qtbot):
+    """The reported defect, end to end and with no search involved.
+
+    A search arrives at a pinned `n_components` by filling the form with its
+    winner, but pinning it by hand reproduces the blank chart exactly -- which
+    is how we know the search was not the cause.
+    """
+    dialog = TrainingStudioDialog()
+    qtbot.addWidget(dialog)
+    dialog.set_matrix(fake_matrix(), seed=42)
+    dialog.model_panel.set_values({"n_components": 4})
+    dialog._start_attempt(direct=True)
+
+    assert dialog.chart.point_count == 1
+    drawn = [
+        line.get_marker() not in (None, "None", "", " ")
+        for line in dialog.chart._axes.get_lines()
+    ]
+    assert drawn == [True, True]
+    assert "k = 4" in dialog.chart.caption_text
+    dialog.shutdown()
+
+
 def test_a_pcr_search_runs_from_the_studio(qtbot):
     """The whole path: toggle open, search, winner in the value editors."""
     dialog = TrainingStudioDialog()
