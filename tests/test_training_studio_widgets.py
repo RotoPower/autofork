@@ -338,6 +338,44 @@ def test_columns_keep_their_content_width_when_there_is_no_spare(qtbot):
     assert table.table.columnWidth(column) >= natural[column]
 
 
+def test_a_row_taller_than_the_viewport_can_still_be_scrolled(qtbot):
+    """Qt's default ScrollPerItem quantises the range to whole rows.
+
+    One hybrid attempt is 20 hyperparameters on 20 lines, taller than the
+    viewport the Studio gives this table -- and a range of whole rows, none of
+    which fit, is a range of zero: the scrollbar is there and cannot move.
+
+    Shown and themed, both deliberately: an unlaid-out table reports a viewport
+    the row fits inside, and the assertion then passes against the unfixed
+    widget.
+    """
+    from dataclasses import replace
+
+    from autofork.ui.theme import build_qss
+
+    table = AttemptTable()
+    qtbot.addWidget(table)
+    table.setStyleSheet(build_qss())
+    table.show()
+    qtbot.waitExposed(table)
+    tall = replace(
+        record(1),
+        hyperparams={f"param_{i}": i for i in range(20)},
+    )
+    table.add(tall)
+    table.resize(900, 180)
+    qtbot.waitUntil(lambda: table.table.viewport().height() > 0)
+
+    view = table.table
+    assert view.rowHeight(0) > view.viewport().height()
+
+    bar = view.verticalScrollBar()
+    assert bar.maximum() > 0
+    bar.setValue(bar.maximum())
+    bottom = view.rowViewportPosition(0) + view.rowHeight(0)
+    assert bottom <= view.viewport().height()
+
+
 def test_hyperparameter_tooltip_carries_the_whole_set(qtbot):
     """The narrow-screen fallback: elided lines stay reachable on hover."""
     table = AttemptTable()

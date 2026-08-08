@@ -482,6 +482,20 @@ grid the app produces today.
 counts; non-default save/load round-trips exactly; a real search ran 12 configs /
 18 trials / 806 epoch-units in 17.5 s with a winner that validates.
 
+Attempt history scrolls by pixel (2026-08-08): the table sat at Qt's default
+`ScrollPerItem`, which quantises the scroll range to whole rows — so a row taller
+than the viewport has a range of **zero** and the bottom of it is unreachable.
+The hybrid tier made that the normal case: 20 hyperparameters at one per line is a
+281 px row against the 187–296 px viewport the Studio gives the table. Measured at
+187 px: per-item `maximum() = 0` with 94 px unreachable, per-pixel `maximum() = 94`
+with none. Horizontal likewise — 1260 px of columns jumped one whole column at a
+time. Both axes are now `ScrollPerPixel`. **A test asserting this must `show()` the
+widget and apply `build_qss()`**: unlaid-out, the table reports a viewport the row
+fits inside and the assertion passes against the unfixed widget (verified — it
+fails `0 > 0` on the pre-fix code only once both are present). **Accepted cost:**
+the wheel no longer snaps to row boundaries, so a row can sit half-visible; a
+half-visible row you can finish scrolling beats a whole row you cannot reach.
+
 ## What AutoFork Is
 
 Desktop **analysis and recommendation** app (PySide6) for a front-fork durability

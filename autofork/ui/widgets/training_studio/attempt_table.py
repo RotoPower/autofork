@@ -52,6 +52,14 @@ class AttemptTable(QWidget):
         self.table.verticalHeader().setVisible(False)
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.table.setSelectionMode(QTableWidget.NoSelection)
+        # Per pixel, not Qt's default per item: the hyperparameters cell is one
+        # line per parameter, so a hybrid attempt (20 of them) is a 281px row
+        # against a ~190px viewport. Per-item quantises the range to whole rows,
+        # which for a row taller than the viewport is a range of zero -- the
+        # scrollbar exists and cannot move. Horizontal likewise: 1260px of
+        # columns jumped one whole column at a time.
+        self.table.setVerticalScrollMode(QTableWidget.ScrollPerPixel)
+        self.table.setHorizontalScrollMode(QTableWidget.ScrollPerPixel)
         header = self.table.horizontalHeader()
         # Interactive, because the widths are ours to compute: ResizeToContents
         # alone leaves the spare width to a single stretched section, and whichever
