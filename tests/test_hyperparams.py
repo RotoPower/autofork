@@ -33,9 +33,15 @@ def test_schema_covers_exactly_the_registered_tiers():
 def test_hybrid_defaults_match_the_spec():
     values = defaults_for("hybrid-mlp-cnn")
     assert values["lr"] == 0.001
-    assert values["epochs"] == 200
-    assert values["batch_size"] == 32
-    assert values["weight_decay"] == 1e-5
+    # Neutral defaults: the plainest network the space contains, so every
+    # switch is something the search turns on rather than off.
+    assert values["epochs"] == 300
+    assert values["batch_size"] == 16
+    assert values["weight_decay"] == 0.0
+    assert values["mlp_dropout"] == 0.0
+    assert values["conv_batchnorm"] is False
+    assert values["pooling"] == "none"
+    assert values["branch_proj_dim"] == 0
 
 
 def test_defaults_for_unknown_tier_raises():
@@ -46,7 +52,7 @@ def test_defaults_for_unknown_tier_raises():
 def test_validate_fills_missing_values_with_defaults():
     values = validate_hyperparams("hybrid-mlp-cnn", {"lr": 0.005})
     assert values["lr"] == 0.005
-    assert values["epochs"] == 200
+    assert values["epochs"] == 300
 
 
 def test_validate_rejects_out_of_range_with_the_field_name():
@@ -254,16 +260,20 @@ def test_a_closed_form_tier_gets_no_retry_suggestion():
 
 def test_param_counts_are_exact():
     from autofork.core.hyperparams import n_params
-    assert n_params("hybrid-mlp-cnn", {"lr": 1e-3}) == 7178
+    assert n_params("hybrid-mlp-cnn", {"lr": 1e-3}) == 9090
 
 
-def test_hybrid_param_count_ignores_searched_hyperparams():
-    """_Net's architecture is fixed, so the ceiling can only advise for this
-    tier -- never discriminate between its configurations."""
+def test_hybrid_param_count_follows_the_architecture():
+    """_Net is configured, not fixed, so the ceiling can now discriminate.
+
+    It could only advise while the architecture was hard-coded. The training
+    knobs still leave the count alone -- they configure the loop, not the graph.
+    """
     from autofork.core.hyperparams import n_params
-    a = n_params("hybrid-mlp-cnn", {"lr": 1e-4, "batch_size": 8})
-    b = n_params("hybrid-mlp-cnn", {"lr": 1e-2, "batch_size": 64})
-    assert a == b
+    loop_only = n_params("hybrid-mlp-cnn", {"lr": 1e-4, "batch_size": 8})
+    assert loop_only == n_params("hybrid-mlp-cnn", {"lr": 1e-2, "batch_size": 32})
+    assert n_params("hybrid-mlp-cnn", {"mlp_units": 256}) > loop_only
+    assert n_params("hybrid-mlp-cnn", {"mlp_units": 16}) < loop_only
 
 
 def test_lr_ceiling_stops_at_adam_instability():
@@ -339,7 +349,9 @@ def test_searchable_specs_exclude_the_epoch_parameter():
     """The ladder sets epochs per rung, so it is never the engineer's to search."""
     names = [spec.name for spec in searchable_specs("hybrid-mlp-cnn")]
     assert "epochs" not in names
-    assert names == ["lr", "batch_size", "weight_decay"]
+    # Every other declared parameter is the engineer's to tick.
+    declared = [spec.name for spec in specs_for("hybrid-mlp-cnn")]
+    assert names == [name for name in declared if name != "epochs"]
 
 
 def test_searchable_specs_include_tier_two():

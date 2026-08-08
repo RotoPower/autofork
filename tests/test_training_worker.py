@@ -48,7 +48,12 @@ def test_hyperparameters_are_validated_and_defaulted(qtbot):
     _, outcomes, failures = collect(worker)
     worker.train(fake_matrix(), "hybrid-mlp-cnn", 42, {"epochs": 50})
     assert not failures
-    assert outcomes[0].hyperparams["batch_size"] == 32
+    from autofork.core.hyperparams import defaults_for
+
+    assert (
+        outcomes[0].hyperparams["batch_size"]
+        == defaults_for("hybrid-mlp-cnn")["batch_size"]
+    )
 
 
 def test_bad_hyperparameter_fails_with_its_field(qtbot):

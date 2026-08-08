@@ -1,6 +1,12 @@
 import pytest
 
-from autofork.core.hyperparams import HyperparamError, Suggestion, defaults_for
+from autofork.core.hyperparams import (
+    HyperparamError,
+    Suggestion,
+    defaults_for,
+    specs_for,
+)
+from autofork.core.tuning import WARN_SECONDS
 from autofork.core.training import AttemptRecord, ConvergenceVerdict, EpochUpdate
 from autofork.ui.theme import COLORS
 from autofork.ui.widgets.training_studio.attempt_table import COLUMNS, AttemptTable
@@ -347,7 +353,9 @@ def test_switching_tier_rebuilds_the_form(qtbot):
     panel = ModelPanel()
     qtbot.addWidget(panel)
     panel.set_tier("hybrid-mlp-cnn")
-    assert set(panel.editors) == {"lr", "epochs", "batch_size", "weight_decay"}
+    assert set(panel.editors) == {
+        spec.name for spec in specs_for("hybrid-mlp-cnn")
+    }
     assert panel.values() == defaults_for("hybrid-mlp-cnn")
 
 
@@ -433,23 +441,39 @@ def tuning_panel(qtbot):
     return panel
 
 
+def short_rate(panel):
+    """A seconds-per-unit rate whose estimate lands well under WARN_SECONDS.
+
+    Derived from the panel's own budget, not pinned: the hybrid tier's space
+    grew from 4 parameters to 19, so a rate that once read as a quick run now
+    reads as a long one and the amber path would fire instead.
+    """
+    from autofork.core.tuning import ladder_units
+
+    return WARN_SECONDS / (4 * ladder_units(panel.configs, panel.tier))
+
+
 def test_the_panel_offers_tuning_with_no_estimate_yet(qtbot):
     panel = tuning_panel(qtbot)
     panel.set_tuning(True)
     assert panel.btn_tune.text() == "Run search"
-    assert "Trying 14 configurations" in panel.estimate_label.text()
+    assert f"Trying {panel.configs} configurations" in panel.estimate_label.text()
 
 
 def test_a_measured_rate_becomes_a_seconds_estimate(qtbot):
+    from autofork.core.tuning import estimate_seconds
+
     panel = tuning_panel(qtbot)
-    panel.set_rate(0.02)  # 750 epoch-units -> about 15 s
-    assert "15 s" in panel.estimate_label.text()
-    assert "Trying 14 configurations" in panel.estimate_label.text()
+    rate = short_rate(panel)
+    panel.set_rate(rate)
+    seconds = round(estimate_seconds(rate, panel.configs, panel.tier))
+    assert f"{seconds} s" in panel.estimate_label.text()
+    assert f"Trying {panel.configs} configurations" in panel.estimate_label.text()
 
 
 def test_a_short_estimate_starts_tuning_on_the_first_click(qtbot):
     panel = tuning_panel(qtbot)
-    panel.set_rate(0.02)
+    panel.set_rate(short_rate(panel))
     requested = []
     panel.tune_requested.connect(lambda: requested.append(1))
     panel.btn_tune.click()
@@ -479,7 +503,7 @@ def test_a_long_estimate_is_shown_in_amber(qtbot):
     panel = tuning_panel(qtbot)
     panel.set_rate(0.5)
     assert COLORS["amber"] in panel.estimate_label.styleSheet()
-    panel.set_rate(0.02)
+    panel.set_rate(short_rate(panel))
     assert COLORS["amber"] not in panel.estimate_label.styleSheet()
 
 
@@ -488,7 +512,7 @@ def test_a_new_rate_disarms_a_pending_confirmation(qtbot):
     panel.set_rate(0.5)
     panel.btn_tune.click()
     assert panel.tune_armed is True
-    panel.set_rate(0.02)
+    panel.set_rate(short_rate(panel))
     assert panel.tune_armed is False
 
 
@@ -880,18 +904,24 @@ def test_the_epoch_parameter_keeps_a_single_value_while_tuning(qtbot):
 def test_tier_two_parameters_start_unticked(qtbot):
     panel = searching_panel(qtbot)
     assert panel.search_checks["lr"].isChecked()
-    assert not panel.search_checks["weight_decay"].isChecked()
+    assert not panel.search_checks["activation"].isChecked()
+
+
+def only_lr(panel):
+    """Untick everything but `lr`. The hybrid tier ticks 13 by default."""
+    for name, check in panel.search_checks.items():
+        check.setChecked(name == "lr")
 
 
 def test_the_search_space_covers_only_the_ticked_parameters(qtbot):
     panel = searching_panel(qtbot)
-    panel.search_checks["batch_size"].setChecked(False)
+    only_lr(panel)
     assert [spec.name for spec in panel.search_space()] == ["lr"]
 
 
 def test_the_search_space_carries_the_narrowed_bounds(qtbot):
     panel = searching_panel(qtbot)
-    panel.search_checks["batch_size"].setChecked(False)
+    only_lr(panel)
     panel.editors["lr_low"].setText("2e-4")
     panel.editors["lr_high"].setText("5e-4")
     spec = panel.search_space()[0]
@@ -957,9 +987,13 @@ def test_a_closed_toggle_costs_the_tier_default_space(qtbot):
     """No space defined means the default one, which is what the search runs."""
     panel = ModelPanel()
     qtbot.addWidget(panel)
+    from autofork.core.tuning import configs_for_space, search_specs
+
     panel.set_tier("hybrid-mlp-cnn")
     panel.set_rows(78)
-    assert panel.configs == 14
+    assert panel.configs == configs_for_space(
+        search_specs("hybrid-mlp-cnn"), 78, "hybrid-mlp-cnn"
+    )
 
 
 def test_a_half_typed_range_never_breaks_the_budget(qtbot):
@@ -980,7 +1014,8 @@ def test_a_small_space_is_reported_as_every_combination(qtbot):
     panel.set_tier("hybrid-mlp-cnn")
     panel.set_rows(78)
     panel.set_tuning(True)
-    panel.search_checks["lr"].setChecked(False)  # leaves batch_size: 4 cells
+    for name, check in panel.search_checks.items():
+        check.setChecked(name == "batch_size")  # 4 choices, 4 cells
     assert panel.configs == 4
     assert "all 4 combinations" in panel.estimate_label.text()
 
@@ -1018,5 +1053,8 @@ def test_a_whole_number_default_still_reads_without_its_decimal(qtbot):
     panel = ModelPanel()
     qtbot.addWidget(panel)
     panel.set_tier("hybrid-mlp-cnn")
-    assert panel.editors["epochs"].text() == "200"
-    assert panel.editors["batch_size"].currentText() == "32"
+    defaults = defaults_for("hybrid-mlp-cnn")
+    assert float(defaults["epochs"]).is_integer()
+    assert panel.editors["epochs"].text() == str(defaults["epochs"])
+    assert "." not in panel.editors["epochs"].text()
+    assert panel.editors["batch_size"].currentText() == str(defaults["batch_size"])

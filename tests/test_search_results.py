@@ -351,7 +351,13 @@ def test_no_column_is_squeezed_narrower_than_its_own_header(qtbot):
 def test_the_window_opens_wide_enough_for_a_full_search_space(qtbot):
     """A window that always scrolls on the case it exists for is a window sized
     for a different case. The full PCR space is 11 columns; the default was
-    900 px against the ~1147 px they need."""
+    900 px against the ~1147 px they need.
+
+    The hybrid tier is the exception, and deliberately: its 20 searchable
+    parameters make 25 columns needing ~3400 px, wider than any display the app
+    runs on. There the promise is only that the window opens at the screen
+    clamp — it cannot be widened further, so scrolling is the honest outcome.
+    """
     scores = [1.09648e-04 / n for n in range(1, 13)]
     for tier in ("pcr", "hybrid-mlp-cnn"):
         dialog = window(qtbot, full_result(scores, tier))
@@ -363,8 +369,10 @@ def test_the_window_opens_wide_enough_for_a_full_search_space(qtbot):
         needed = sum(
             table.horizontalHeader().sectionSize(i) for i in range(len(columns))
         )
-        assert needed <= table.viewport().width(), (
-            f"{tier} needs {needed} px in a {table.viewport().width()} px viewport"
+        clamp = dialog.screen().availableGeometry().width() - 40
+        assert needed <= table.viewport().width() or dialog.width() == clamp, (
+            f"{tier} needs {needed} px in a {table.viewport().width()} px "
+            f"viewport, and the window is {dialog.width()} px of {clamp} px"
         )
 
 

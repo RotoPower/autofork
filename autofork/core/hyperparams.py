@@ -102,24 +102,136 @@ HYPERPARAM_SCHEMA: dict[str, tuple[HyperparamSpec, ...]] = {
             tier=2,
         ),
     ),
+    # Membership, ranges and tiers come from conventional MLP/CNN tuning
+    # practice and docs/mlp_cnn_hybrid_hyperparameters.md -- deliberately NOT
+    # from measuring candidates on the current matrix. That grid is 60 training
+    # rows of synthetic strain whose seed-to-seed spread is as wide as most of
+    # the effects being ranked, so admitting only the knobs that improved on it
+    # would write an artefact of the stub into the schema, where it would still
+    # be wrong after the stub is replaced at M5. Defaults are neutral
+    # (regularisation off, library-standard values); the *values* are the
+    # search's job, and it re-chooses them when the bench data arrives.
     HYBRID_TIER: (
+        # -- shared training ------------------------------------------------
         HyperparamSpec(
             "lr", "Learning rate", "log_float", 1e-3, low=1e-4, high=1e-2,
-            help="Adam's step size.",
+            help="The optimizer's step size. Capped at 1e-2 because Adam went "
+                 "unstable above it.",
         ),
         HyperparamSpec(
-            "epochs", "Max epochs", "int", 200, low=50, high=500,
+            "epochs", "Max epochs", "int", 300, low=50, high=500,
             help="Upper bound; early stopping usually fires first.",
         ),
         HyperparamSpec(
-            "batch_size", "Batch size", "choice", 32,
+            "batch_size", "Batch size", "choice", 16,
             choices=(8, 16, 32, 64),
-            help="Larger batches train faster at the same accuracy.",
+            help="Training folds are only a few dozen rows, so 32 is already "
+                 "near full-batch and 64 is one step.",
         ),
         HyperparamSpec(
-            "weight_decay", "Weight decay", "log_float", 1e-5,
+            "optimizer", "Optimizer", "choice", "adam",
+            choices=("adam", "adamw", "sgd"),
+            help="AdamW decouples weight decay from the gradient; SGD uses "
+                 "momentum 0.9.",
+        ),
+        HyperparamSpec(
+            "weight_decay", "Weight decay", "log_float", 0.0,
             low=0.0, high=1e-2,
-            help="L2 regularisation applied by Adam.", tier=2,
+            help="L2 regularisation. Tier 1 alongside the optimizer, because "
+                 "the two choices are only distinguishable together.",
+        ),
+        HyperparamSpec(
+            "activation", "Activation", "choice", "relu",
+            choices=("relu", "gelu", "tanh"),
+            help="Shared by both branches. tanh is a genuine contender on a "
+                 "small smooth regression problem.",
+            tier=2,
+        ),
+        HyperparamSpec(
+            "scheduler", "LR schedule", "choice", "plateau",
+            choices=("none", "cosine", "plateau"),
+            help="How the learning rate decays. Plateau halves it after 10 "
+                 "stagnant epochs.",
+            tier=2,
+        ),
+        # -- conv branch ------------------------------------------------------
+        HyperparamSpec(
+            "n_conv_layers", "Conv layers", "int", 1, low=1, high=2,
+            help="The signal is 10 gauges long; a third layer sees a receptive "
+                 "field wider than the input.",
+        ),
+        HyperparamSpec(
+            "conv_channels", "Conv channels", "choice", 16,
+            choices=(8, 16, 32),
+            help="First layer's channel count. A second layer doubles it, "
+                 "capped at 32.",
+        ),
+        HyperparamSpec(
+            "kernel_size", "Kernel size", "choice", 3,
+            choices=(2, 3, 5),
+            help="How many neighbouring gauges one filter spans. Padding keeps "
+                 "the length at 10.",
+        ),
+        HyperparamSpec(
+            "conv_batchnorm", "Conv BatchNorm", "choice", False,
+            choices=(False, True),
+            help="With batch size 8 the statistics come from 8 samples: it can "
+                 "help or badly destabilize.",
+            tier=2,
+        ),
+        HyperparamSpec(
+            "conv_dropout", "Conv dropout", "float", 0.0, low=0.0, high=0.3,
+            help="Channel-wise (Dropout1d). Dropping single positions on a "
+                 "length-10 signal is close to deleting gauges.",
+            tier=2,
+        ),
+        HyperparamSpec(
+            "pooling", "Pooling", "choice", "none",
+            choices=("none", "max2", "avg2"),
+            help="Halves the length and shrinks the flatten dim, which "
+                 "regularises -- and throws away half the resolution.",
+            tier=2,
+        ),
+        # -- dense branch -----------------------------------------------------
+        HyperparamSpec(
+            "mlp_n_layers", "Dense layers", "int", 2, low=1, high=3,
+            help="One layer makes the branch a learned linear projection; "
+                 "three is already deep for 10 inputs.",
+        ),
+        HyperparamSpec(
+            "mlp_units", "Dense width", "int", 64, low=16, high=256,
+            help="First layer's width. Later layers halve it (floor 16), which "
+                 "rules out funnel-then-widen shapes.",
+        ),
+        HyperparamSpec(
+            "mlp_dropout", "Dense dropout", "float", 0.0, low=0.0, high=0.4,
+            help="The dense branch's main regularizer. Capped at 0.4 because it "
+                 "stacks with the fusion dropout.",
+        ),
+        HyperparamSpec(
+            "mlp_batchnorm", "Dense BatchNorm", "choice", False,
+            choices=(False, True),
+            help="Same small-batch caveat as the conv branch.",
+            tier=2,
+        ),
+        # -- fusion head ------------------------------------------------------
+        HyperparamSpec(
+            "branch_proj_dim", "Branch projection", "choice", 0,
+            choices=(0, 16, 32),
+            help="0 concatenates raw, which lets the wider conv flatten "
+                 "dominate the fusion weights by dimension alone.",
+            tier=2,
+        ),
+        HyperparamSpec(
+            "fusion_hidden", "Fusion width", "choice", 32,
+            choices=(0, 16, 32, 64),
+            help="0 sends the concatenation straight to the output layer -- the "
+                 "cheapest way to learn whether the head does anything.",
+        ),
+        HyperparamSpec(
+            "fusion_dropout", "Fusion dropout", "float", 0.0, low=0.0, high=0.3,
+            help="Applied after concatenation, where the model has the most "
+                 "parameters and the most opportunity to memorize.",
         ),
     ),
 }
@@ -140,7 +252,7 @@ PARAMS_PER_ROW = 10
 _N_INPUTS = 10
 _N_OUTPUTS = 2
 
-_hybrid_param_count: int | None = None
+_hybrid_param_counts: dict[tuple, int] = {}
 
 # Largest k any search or sweep considers; mirrors model_pcr.MAX_COMPONENTS.
 # Duplicated rather than imported, for the reason search_exclude exists: the
@@ -166,9 +278,12 @@ def n_params(tier: str, hyperparams: dict, n_train: int | None = None) -> int:
     For PCR it is the PCA loadings plus the head's coefficients and intercepts,
     so it varies with `n_components` and the polynomial degree -- except for the
     kernel head, whose complexity is one dual coefficient per training row.
-    For the hybrid tier `_Net` is a fixed architecture, so the count is constant
-    and the hyperparameters are ignored. The hybrid number is read from `_Net`
-    itself, not hard-coded, so it cannot drift out of sync.
+
+    For the hybrid tier it is counted off a real `_Net`, built from the
+    configuration. Building the network is what the reference document asks for
+    (line 70): the padding/pooling/depth combinations make the closed form easy
+    to get wrong, and a wrong count silently mis-prunes the search. Results are
+    cached per architecture, since `quick_tune` asks before every trial.
 
     `n_train` is optional because `budget_applies` asks the question with no data
     in hand. Without it a kernel head reports the feature-side count, which is
@@ -186,14 +301,18 @@ def n_params(tier: str, hyperparams: dict, n_train: int | None = None) -> int:
         return n_features * k + k * _N_OUTPUTS + _N_OUTPUTS
 
     if tier == HYBRID_TIER:
-        global _hybrid_param_count
-        if _hybrid_param_count is None:
-            from autofork.core.model_hybrid import _Net
+        from autofork.core.model_hybrid import _Net, arch_of
 
-            _hybrid_param_count = sum(
-                p.numel() for p in _Net().parameters()
+        # merge_defaults, not validate: callers ask about ladder configurations
+        # whose epoch count is below the schema minimum, and `epochs` is not an
+        # architecture key anyway.
+        arch = arch_of(merge_defaults(tier, hyperparams))
+        key = tuple(sorted(arch.items()))
+        if key not in _hybrid_param_counts:
+            _hybrid_param_counts[key] = sum(
+                p.numel() for p in _Net(**arch).parameters()
             )
-        return _hybrid_param_count
+        return _hybrid_param_counts[key]
 
     raise ValueError(f"unknown model tier: {tier!r}")
 
@@ -218,6 +337,30 @@ def _coerce(spec: HyperparamSpec, value: Any) -> Any:
     if spec.high is not None and number > spec.high:
         raise HyperparamError(spec.name, f"{spec.label} must be at most {spec.high}")
     return number
+
+
+def merge_defaults(tier: str, values: dict) -> dict:
+    """Complete `values` with the tier's defaults, **without range-checking**.
+
+    What a model constructor needs, and deliberately not `validate_hyperparams`.
+    The successive-halving ladder hands its rung budget straight to
+    `make_regressor` — 50/100/200 epochs, below the schema's own minimum,
+    because a rung is a screening run and not a trained model. Range-checking
+    here would reject the ladder's own budget.
+
+    Unknown keys are still an error: silently dropping one would train a
+    different model than the caller asked for. The user-facing guard is
+    `validate_hyperparams`, which the panel and the worker apply before anything
+    reaches a constructor.
+    """
+    specs = specs_for(tier)
+    known = {spec.name for spec in specs}
+    for name in values:
+        if name not in known:
+            raise HyperparamError(name, f"unknown hyperparameter: {name}")
+    return {
+        spec.name: values.get(spec.name, spec.default) for spec in specs
+    }
 
 
 def validate_hyperparams(tier: str, values: dict) -> dict:

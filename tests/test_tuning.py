@@ -5,6 +5,7 @@ import pytest
 from autofork.core.hyperparams import (
     HYPERPARAM_SCHEMA,
     TIER_ROLES,
+    defaults_for,
     is_iterative,
     narrow,
     searchable_specs,
@@ -87,11 +88,13 @@ def test_search_space_is_the_rest_of_the_schema():
 
 def test_the_default_ladder_matches_the_spec_table():
     assert TUNE_CONFIGS == 12
-    assert ladder(12) == ((12, 25), (4, 50), (2, 100))
+    assert ladder(12) == ((12, 50), (4, 100), (2, 200))
 
 
-def test_the_default_ladder_is_seven_hundred_epoch_units():
-    assert ladder_units(12) == 700
+def test_the_default_ladder_is_fourteen_hundred_epoch_units():
+    """Rung 1 went 25 -> 50 epochs: 25 cannot tell a converging configuration
+    from a merely slow one, so the first rung was promoting on noise."""
+    assert ladder_units(12) == 1400
 
 
 def test_the_ladder_never_drops_below_one_config():
@@ -110,7 +113,9 @@ def test_a_different_seed_searches_differently():
 def test_sampling_covers_exactly_the_searched_parameters():
     # The config dict carries the hyperparameters themselves; the zero/positive
     # branch flag for weight_decay is an Optuna param, not a config key.
-    assert set(one_config("hybrid-mlp-cnn")) == {"lr", "batch_size", "weight_decay"}
+    assert set(one_config("hybrid-mlp-cnn")) == {
+        spec.name for spec in searchable_specs("hybrid-mlp-cnn")
+    }
 
 
 def test_sampled_values_stay_inside_the_schema_range():
@@ -169,8 +174,8 @@ def test_the_pcr_default_space_is_its_tier_one_parameters():
 
 
 def test_the_estimate_scales_with_the_measured_rate():
-    """700 epoch-units at 20 ms each is the spec's '12 configs, about 14 s'."""
-    assert estimate_seconds(0.02, 12) == pytest.approx(14.0)
+    """1,400 epoch-units at 20 ms each, the ladder's cost at 12 configs."""
+    assert estimate_seconds(0.02, 12) == pytest.approx(28.0)
     assert estimate_seconds(0.0) == 0.0
 
 
@@ -201,7 +206,7 @@ def test_quick_tune_walks_every_rung():
     X, y = small_xy()
     result = quick_tune("hybrid-mlp-cnn", X, y, seed=42, n_configs=2)
     assert [trial.rung for trial in result.trials] == [1, 1, 2, 3]
-    assert [trial.epochs for trial in result.trials] == [25, 25, 50, 100]
+    assert [trial.epochs for trial in result.trials] == [50, 50, 100, 200]
     assert all(isinstance(trial, TrialRecord) for trial in result.trials)
 
 
@@ -249,7 +254,7 @@ def test_the_proposal_carries_an_epoch_count_the_ladder_never_searched():
     result = quick_tune("hybrid-mlp-cnn", X, y, seed=42, n_configs=2)
     for trial in result.trials:
         assert "epochs" not in trial.hyperparams
-    assert result.hyperparams["epochs"] == 200  # the schema default
+    assert result.hyperparams["epochs"] == defaults_for("hybrid-mlp-cnn")["epochs"]
 
 
 def test_the_winning_score_is_the_best_score_seen():
@@ -292,17 +297,27 @@ def test_a_trial_formats_as_one_readable_line():
 
 
 def test_default_search_covers_tier_one_only():
-    """With 15 configs of which 4 are TPE's random startup, 11 guided draws
-    across 3 dimensions model almost nothing. Two is a search."""
+    """Tier 1 is what a practitioner tunes first; tier 2 is theirs to tick."""
     from autofork.core.tuning import search_specs
     names = {s.name for s in search_specs("hybrid-mlp-cnn")}
-    assert names == {"lr", "batch_size"}
+    assert names == {
+        "lr", "batch_size", "optimizer", "weight_decay",
+        "n_conv_layers", "conv_channels", "kernel_size",
+        "mlp_n_layers", "mlp_units", "mlp_dropout",
+        "fusion_hidden", "fusion_dropout",
+    }
+    # `epochs` is tier 1 in the schema but the ladder owns it, so it is never
+    # in a search space.
+    assert "epochs" not in names
 
 
 def test_tier_two_is_searchable_but_not_default():
     """`Extended search` is gone; the panel's per-parameter checkbox replaced it."""
-    assert "weight_decay" in {s.name for s in searchable_specs("hybrid-mlp-cnn")}
-    assert "weight_decay" not in {s.name for s in search_specs("hybrid-mlp-cnn")}
+    default = {s.name for s in search_specs("hybrid-mlp-cnn")}
+    searchable = {s.name for s in searchable_specs("hybrid-mlp-cnn")}
+    for name in ("activation", "scheduler", "conv_batchnorm", "pooling"):
+        assert name in searchable
+        assert name not in default
 
 
 def _narrowed_lr(low=1e-4, high=3e-4):
@@ -376,13 +391,22 @@ def test_budget_scales_with_matrix_rows():
     assert configs_for_rows(5000) == 80
 
 
-def test_budget_filter_is_skipped_when_nothing_fits():
-    """A hard filter would leave the tuner nothing to run. HybridMLPCNN is a
-    fixed 7,178-parameter architecture, so on any realistic grid nothing fits
-    the ceiling and the model panel's advisory carries the message instead."""
-    from autofork.core.tuning import budget_applies
-    assert budget_applies("hybrid-mlp-cnn", n_train=717) is False
-    assert budget_applies("hybrid-mlp-cnn", n_train=718) is True
+def test_budget_filter_is_skipped_until_the_default_config_fits():
+    """A hard filter would leave the tuner nothing to run.
+
+    The test is the tier's *default* configuration, not the cheapest its space
+    can reach: `_Net` is now configured, so the hybrid floor is a few hundred
+    parameters and would clear a 78-row ceiling -- switching the filter on and
+    then failing nearly the whole space, the app's own default among it.
+    """
+    from autofork.core.hyperparams import n_params
+    from autofork.core.tuning import PARAMS_PER_ROW, budget_applies
+
+    rows = -(-n_params("hybrid-mlp-cnn", {}) // PARAMS_PER_ROW)
+    assert budget_applies("hybrid-mlp-cnn", n_train=rows - 1) is False
+    assert budget_applies("hybrid-mlp-cnn", n_train=rows) is True
+    # The default 78-row grid is far below it, so the search stays unfiltered.
+    assert budget_applies("hybrid-mlp-cnn", n_train=62) is False
 
 
 def test_a_dependent_parameter_is_not_drawn_when_its_parent_says_no():
@@ -473,8 +497,8 @@ def test_a_closed_form_tier_gets_one_flat_rung():
 
 
 def test_the_iterative_ladder_is_untouched():
-    assert ladder(12, "hybrid-mlp-cnn") == ((12, 25), (4, 50), (2, 100))
-    assert ladder_units(12, "hybrid-mlp-cnn") == 700
+    assert ladder(12, "hybrid-mlp-cnn") == ((12, 50), (4, 100), (2, 200))
+    assert ladder_units(12, "hybrid-mlp-cnn") == 1400
 
 
 def test_a_pcr_search_runs_exactly_the_configurations_it_was_given():
@@ -593,7 +617,13 @@ def test_the_budget_is_derived_from_the_space_the_engineer_ticked():
 
     assert configs_for_space(search_specs("pcr"), 78) == 20
     assert configs_for_space(searchable_specs("pcr"), 78) == 37
-    assert configs_for_space(search_specs("hybrid-mlp-cnn"), 78) == 14
+    # The hybrid tier's tier-1 space went from 4 parameters to 13, so its
+    # derived budget rose with it -- and it clears MAX_CONFIGS, which is why
+    # `max_configs` is per tier.
+    assert configs_for_space(search_specs("hybrid-mlp-cnn"), 78) == 71
+    assert configs_for_space(
+        searchable_specs("hybrid-mlp-cnn"), 78, "hybrid-mlp-cnn"
+    ) == 98
 
 
 def test_ticking_another_parameter_raises_the_budget():
@@ -631,7 +661,7 @@ def test_an_unknown_row_count_still_gives_a_budget():
     """The panel draws its estimate before a matrix ever arrives."""
     from autofork.core.tuning import configs_for_space
 
-    assert configs_for_space(search_specs("hybrid-mlp-cnn"), None) == 14
+    assert configs_for_space(search_specs("hybrid-mlp-cnn"), None) == 71
 
 
 def test_a_small_all_choice_space_is_enumerated_whole():
@@ -767,4 +797,4 @@ def test_a_sampled_search_keeps_its_budget_and_its_draws():
 
 def test_enumeration_replaces_the_first_rung_only():
     """The ladder is untouched: 4 cells on an iterative tier still promote."""
-    assert ladder(4, "hybrid-mlp-cnn") == ((4, 25), (1, 50), (1, 100))
+    assert ladder(4, "hybrid-mlp-cnn") == ((4, 50), (1, 100), (1, 200))

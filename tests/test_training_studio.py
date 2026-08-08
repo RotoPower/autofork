@@ -54,10 +54,18 @@ def small_space(dialog):
     """Open the toggle over `batch_size` alone: 4 cells, enumerated, 6 trials.
 
     The budget is derived now, so a search is shortened by ticking less rather
-    than by typing a smaller number.
+    than by typing a smaller number. Every other tick has to come off by name:
+    the hybrid tier ticks thirteen parameters by default, which would spend
+    thousands of epoch-units on a test about the count.
     """
+    tick_only(dialog, "batch_size")
+
+
+def tick_only(dialog, name):
+    """Open the toggle over one parameter."""
     dialog.model_panel.set_tuning(True)
-    dialog.model_panel.search_checks["lr"].setChecked(False)
+    for other, check in dialog.model_panel.search_checks.items():
+        check.setChecked(other == name)
 
 
 def train_once(dialog):
@@ -405,10 +413,9 @@ def test_the_search_spends_the_derived_budget_not_a_constant(studio):
 
 
 def test_the_search_covers_only_the_ticked_parameters(studio):
-    studio.model_panel.set_tuning(True)
-    studio.model_panel.search_checks["batch_size"].setChecked(False)
+    tick_only(studio, "batch_size")
     tune_once(studio)
-    assert set(studio.last_tuning_result.search_space) == {"lr"}
+    assert set(studio.last_tuning_result.search_space) == {"batch_size"}
 
 
 def test_a_bad_range_is_reported_and_no_search_starts(studio):
@@ -444,11 +451,26 @@ def test_a_search_started_with_the_toggle_off_opens_it_first(studio):
 
 
 def test_a_closed_toggle_searches_the_tier_default(studio):
-    """No space defined means the default one, not an empty one."""
+    """No space defined means the default one, not an empty one.
+
+    Asserted on what the worker is handed rather than on a finished result: the
+    hybrid tier's default space now derives ~70 configurations over a
+    50/100/200 ladder, which is a real search and not something a unit test
+    should sit through. `test_the_worker_tunes_the_closed_form_tier` covers the
+    `specs=None` path inside the worker.
+    """
+    from autofork.core.tuning import configs_for_space, search_specs
+
     assert studio.model_panel.tuning is False
     assert studio.model_panel.search_space() is None
+    sent = []
+    studio.worker.tune = lambda *args: sent.append(args)
     tune_once(studio)
-    assert set(studio.last_tuning_result.search_space) == {"lr", "batch_size"}
+    _matrix, tier, _seed, n_configs, specs, _fixed = sent[0]
+    assert specs is None  # the worker reads None as the tier default
+    assert n_configs == configs_for_space(
+        search_specs(tier), len(fake_matrix()), tier
+    )
 
 
 def test_a_tuned_attempt_records_the_space_it_came_from(studio):

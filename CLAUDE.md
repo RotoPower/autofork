@@ -95,8 +95,8 @@ is a **preference, never a mandate** — `budget_applies` disables the tuner fil
 when no configuration in the tier's space fits (the default 78-row case: ceiling
 620, cheapest config 914), else the search would deadlock on the app's own
 defaults; the panel advisory carries the message instead. For `hybrid-mlp-cnn`
-`_Net` is fixed-architecture so the count is constant — advises, never
-discriminates. Range fixes: `lr` ceiling 1e-1→1e-2 (Adam instability), `batch_size`
+`_Net` was fixed-architecture so the count was constant — it advised and never
+discriminated (no longer true; see 2026-08-06). Range fixes: `lr` ceiling 1e-1→1e-2 (Adam instability), `batch_size`
 (16,32,64,128)→(8,16,32,64) for small grids, `weight_decay` reaches exact 0.0 via a
 separate on/off branch in `suggest_config`. Optuna stays ask-and-tell, no pruner
 (the epoch budget must be knowable in advance and cancellable). See
@@ -381,7 +381,11 @@ above and its sequel came from: moving Loss to the front handed the squeeze to
 so the header showed its own middle and read `yno`. It is now off, and the window
 opens at `min(1200, avail−40)` rather than 900, because a full PCR space is
 1147 px and scrolled on the very case the window exists for. Reaching a wide
-column by scrolling to it whole beats being shown a squeezed one.
+column by scrolling to it whole beats being shown a squeezed one. (Amended
+2026-08-06: `set_result` now also calls `_widen_to_fit`, growing the window to
+the result's own columns and stopping at the screen clamp. The hybrid tier's 20
+searchable parameters make 25 columns needing ~3400 px — past any display — so
+the promise there is the clamp, not a table that fits.)
 
 **A width assertion must show the dialog first, and dress it in `build_qss()`.**
 An unlaid-out table reports a stretched 126 px that collapses to 76 px on screen,
@@ -410,6 +414,73 @@ canvas lost at 420 px — while the plot stayed at its hint. `Fixed` on the labe
 the cost at **two** heights, because one height cannot tell a fixed cost from a
 proportional one. See
 `docs/superpowers/specs/2026-08-03-search-results-window-and-one-point-chart-design.md`.
+
+The hybrid tier becomes searchable (2026-08-06): `HybridMLPCNN` declared four
+hyperparameters (`lr`, `epochs`, `batch_size`, `weight_decay`) and hard-coded its
+architecture, so Auto-tune could only retune the learning rate of one fixed
+network. It now declares **20**, and `_Net` is built from them. Measured on the
+default 78-row grid at the schema defaults: angle MAE **11.54° → 5.64°**, load MAE
+**1.679 → 0.452 kN** — from the defaults alone, before any search.
+
+**Membership comes from conventional MLP/CNN practice and
+`docs/mlp_cnn_hybrid_hyperparameters.md`, never from sweeps on this grid.** The
+78-row matrix is a strain *stub*; its seed-to-seed spread is as wide as most of
+the effects, so a knob dropped for "measuring worse" here would be an artefact of
+the stub written permanently into the schema. Defaults are neutral (dropout 0.0,
+no BatchNorm, no pooling, no projection) so that a default run is the plainest
+network the space contains and every switch is something the search turns *on*.
+Tier 1 (13, always searched): `lr`, `epochs`, `batch_size`, `optimizer`,
+`weight_decay`, `n_conv_layers`, `conv_channels`, `kernel_size`, `mlp_n_layers`,
+`mlp_units`, `mlp_dropout`, `fusion_hidden`, `fusion_dropout`. Tier 2 (7, ticked
+by the engineer): `activation`, `scheduler`, `conv_batchnorm`, `conv_dropout`,
+`pooling`, `mlp_batchnorm`, `branch_proj_dim`. Tier 3 stays out of the schema
+entirely — `GRAD_CLIP`, `PLATEAU_FACTOR`, `SGD_MOMENTUM`, `MIN_MLP_UNITS`,
+`MAX_CONV_CHANNELS` are constants in `model_hybrid.py`.
+
+**Conv2d over a 2×5 grid became Conv1d over 10 positions.** Reshaping ten gauges
+into an image asserted an adjacency between SG1 and SG6 that nothing on the bench
+supports; the reference document assumes `(batch, 1, 10)` throughout. `padding="same"`
+holds the length at 10 for every kernel, so no (kernel, depth) pair can produce a
+zero-length tensor and crash a trial. **This breaks loading older hybrid models**:
+their `state_dict` holds Conv2d weights with no route into a Conv1d net, so
+`load()` fails by name ("retrain it to load it") rather than letting
+`load_state_dict` raise a shape error no engineer can act on — the run folder's
+matrix, `metrics.json` and `run_meta.json` stay readable. **Open caveat (M5):** the
+conv branch assumes the ten channels are ordered by physical position on the fork.
+Today that is whatever `generate_strain()` emits, so the inductive bias is assumed,
+not established; the column order must be mapped to real gauge positions and fixed
+once at load time when bench data arrives.
+
+Three supporting changes. **`merge_defaults(tier, values)`** fills defaults and
+rejects unknown keys but does *not* range-check, and it is what the model
+constructors call: `quick_tune` hands rung budgets (25, 50 epochs) straight to
+`make_regressor`, and those sit below the schema minimum **by design** — a rung is
+a screening run, not a trained model. Validating in the constructor broke 11 of 13
+hybrid tests before this existed. Range-checking belongs to the panel and the
+worker, upstream. **`max_configs(tier)`** — the hybrid space derives 71 configs at
+tier 1 and 98 with tier 2 ticked, both over the shared `MAX_CONFIGS = 80`, so
+`TIER_MAX_CONFIGS[HYBRID_TIER] = 120` is the smallest cap that stops the clip;
+per-tier so PCR's 5..80 contract is untouched. Pass the tier at every
+`configs_for_space` call site or the clamp silently reverts. **`suggest_config`
+handles `kind == "int"`** (it used to raise): log scale when `high >= 10 * low`,
+which is `mlp_units` (16..256) and `epochs` (50..500) but not `n_conv_layers`.
+`space_bits` prices an int as `min(CONT_BITS, log2(high - low + 1))`.
+
+`LADDER_EPOCHS` went (25, 50, 100) → **(50, 100, 200)**: 25 epochs cannot
+distinguish a converging configuration from a slow one, so rung 1 was promoting on
+noise. `n_params` now varies with the architecture and is cached per arch tuple in
+`_hybrid_param_counts` — the count is measured off a real `_Net`, not a closed
+form, because the padding/pooling/depth combinations are easy to get wrong and a
+wrong count silently mis-prunes. `budget_applies` tests the tier's **default**
+configuration, not its cheapest: the hybrid floor is now a few hundred parameters
+and would clear the 78-row ceiling of 780 while the 9,090-param default does not,
+so a cheapest-fits test would switch the filter on and then fail nearly the whole
+space. The filter therefore starts biting at 909 training rows, far above any
+grid the app produces today.
+
+**Verified:** 288 architecture corners forward-pass with matching parameter
+counts; non-default save/load round-trips exactly; a real search ran 12 configs /
+18 trials / 806 epoch-units in 17.5 s with a winner that validates.
 
 ## What AutoFork Is
 
@@ -454,7 +525,7 @@ autofork/
 │   ├── matrix.py        # F3.1/3.3: sweep grid → DataFrame (index,angle,load,SG1..SG10)
 │   ├── model.py         # F3.4: Regressor protocol + split_matrix + tier registry/make_regressor — SEAM #2
 │   ├── model_pcr.py     # F3.4: PCRRegressor ([scaler]→[poly]→PCA→[head]) — default tier
-│   ├── model_hybrid.py  # F3.4/M6: HybridMLPCNN (PyTorch) — CNN(2×5)+MLP → (angle,load)
+│   ├── model_hybrid.py  # F3.4/M6: HybridMLPCNN (PyTorch) — Conv1d(10)+MLP → (angle,load)
 │   ├── training.py      # epoch contract (on_epoch), convergence verdict, baseline gate
 │   ├── hyperparams.py   # per-tier hyperparameter schema + validation (NFR-4)
 │   ├── tuning.py        # phase D: Optuna TPE + successive halving + cost estimate

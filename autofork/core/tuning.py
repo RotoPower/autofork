@@ -40,6 +40,14 @@ TUNE_CONFIGS = 12
 # parameters than there are training rows.
 ROW_BUDGETS = ((100, 15), (500, 30), (2000, 50))
 MAX_CONFIGS = 80
+# Per-tier override. The hybrid's full space (tier 1 + every tier-2 tick) prices
+# at 97 configurations, so the shared 80 clipped exactly the case a wide space
+# exists for; 120 is the smallest ceiling at which the clamp stops biting, and
+# anything above it changes nothing because the tickable list ends at 19
+# parameters. Per-tier rather than a higher global: PCR is closed-form, its full
+# space prices at 37, and 80 never binds on it -- raising the shared constant
+# would alter the contract of a tier that asked for nothing.
+TIER_MAX_CONFIGS = {HYBRID_TIER: 120}
 # Below five, every TPE draw is random startup (TPE_STARTUP_TRIALS = 4) and the
 # search is a random search wearing a Bayesian label. Lived in model_panel.py
 # while the engineer typed the number; it belongs beside the formula that
@@ -80,16 +88,26 @@ def configs_for_rows(n_rows: int) -> int:
     return MAX_CONFIGS
 
 
+def max_configs(tier: str | None = None) -> int:
+    """The screening ceiling for `tier`, or the shared one when unknown."""
+    return TIER_MAX_CONFIGS.get(tier, MAX_CONFIGS)
+
+
 def space_bits(specs: tuple[HyperparamSpec, ...]) -> float:
     """Information a search space carries, in bits.
 
     A choice contributes log2 of the values it offers; a range contributes
-    CONT_BITS, because a continuous parameter has no cell count to measure.
+    CONT_BITS, because a continuous parameter has no cell count to measure --
+    except a small integer range, which does: `n_conv_layers` over 1..2 is
+    exactly one bit of work, and pricing it at four would buy four times the
+    budget for a coin flip.
     """
     total = 0.0
     for spec in specs:
         if spec.kind == "choice":
             total += math.log2(len(spec.choices))
+        elif spec.kind == "int" and spec.low is not None and spec.high is not None:
+            total += min(CONT_BITS, math.log2(int(spec.high) - int(spec.low) + 1))
         else:
             total += CONT_BITS
     return total
@@ -106,7 +124,7 @@ def _row_multiplier(n_rows: int | None) -> float:
 
 
 def configs_for_space(
-    specs: tuple[HyperparamSpec, ...], n_rows: int | None
+    specs: tuple[HyperparamSpec, ...], n_rows: int | None, tier: str | None = None
 ) -> int:
     """Screening budget for the space the engineer ticked, on a matrix of n_rows.
 
@@ -116,7 +134,7 @@ def configs_for_space(
     scaled to the *matrix*, so ticking four more parameters did not move it.
     """
     raw = CONFIGS_PER_BIT * space_bits(specs) * _row_multiplier(n_rows)
-    return max(MIN_CONFIGS, min(MAX_CONFIGS, round(raw)))
+    return max(MIN_CONFIGS, min(max_configs(tier), round(raw)))
 
 
 # Random trials TPE draws before it starts modelling. Optuna's default is 10,
@@ -125,10 +143,16 @@ TPE_STARTUP_TRIALS = 4
 # Lower bound for the positive branch of a zero-reachable log parameter, when the
 # spec's own low is 0.0 (which a log draw cannot represent).
 LOG_FLOOR = 1e-6
+# An int range at least this many times its low is drawn on a log scale.
+INT_LOG_SPAN = 10
 # Epoch budget per rung. Deliberately below the schema's epoch minimum: a rung
 # is a screening run, not a trained model, so these never pass through
 # validate_hyperparams — the ladder hands them straight to make_regressor.
-LADDER_EPOCHS = (25, 50, 100)
+#
+# Raised from (25, 50, 100) when dropout entered tier 1: a heavily regularised
+# configuration needs more epochs before its value shows, and a 25-epoch first
+# rung eliminated it before it had learned anything.
+LADDER_EPOCHS = (50, 100, 200)
 # Survivors per rung, as a divisor of n_configs. 12 -> 12, 4, 2, which is the
 # table the spec fixes.
 LADDER_DIVISORS = (1, 3, 6)
@@ -169,13 +193,18 @@ def space_to_dict(specs: tuple[HyperparamSpec, ...]) -> dict:
 
 
 def budget_applies(tier: str, n_train: int) -> bool:
-    """True when the tier's cheapest configuration fits the parameter ceiling.
+    """True when the tier's *default* configuration fits the parameter ceiling.
 
-    When none does, the filter is disabled rather than rejecting the entire
+    When it does not, the filter is disabled rather than rejecting the entire
     search space, and the model panel's advisory carries the message instead.
-    `HybridMLPCNN` is a fixed 7,178-parameter architecture, so on every
-    realistic grid this is False. Get it wrong and Auto-tune deadlocks on the
-    app's own defaults.
+    Get it wrong and Auto-tune deadlocks on the app's own defaults.
+
+    The default, deliberately, and not the smallest configuration the space can
+    reach. Now that `_Net` is configured rather than fixed, the hybrid tier's
+    floor is around 470 parameters — under the 780-parameter ceiling of the
+    default 78-row grid, so a cheapest-fits test would switch the filter on and
+    then fail all but a corner of the space, the app's own 9,090-parameter
+    default among them. A tier is filtered only once its ordinary setting fits.
     """
     return n_params(tier, {}) <= PARAMS_PER_ROW * n_train
 
@@ -298,9 +327,15 @@ def suggest_config(
                 config[spec.name] = trial.suggest_float(
                     spec.name, spec.low, spec.high, log=spec.kind == "log_float"
                 )
+        elif spec.kind == "int":
+            # Log-scaled once the range spans more than a decade: `mlp_units`
+            # runs 16..256, where a uniform draw would put most samples above
+            # 128 and never resolve the small end.
+            config[spec.name] = trial.suggest_int(
+                spec.name, int(spec.low), int(spec.high),
+                log=spec.high >= INT_LOG_SPAN * spec.low,
+            )
         else:
-            # "int" is unreachable today: the only int parameters are the epoch
-            # counts, which the ladder owns. Fail loudly rather than guess.
             raise ValueError(f"{spec.name}: cannot sample kind {spec.kind!r}")
     return config
 

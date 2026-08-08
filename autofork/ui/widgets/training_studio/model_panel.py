@@ -363,7 +363,7 @@ class ModelPanel(QWidget):
             # A closed toggle means the tier default, which is what the search
             # will run — so it is what the estimate must cost.
             space = search_specs(self.tier)
-        budget = configs_for_space(space, self._rows)
+        budget = configs_for_space(space, self._rows, self.tier)
         cells = enumerate_space(
             space,
             budget,

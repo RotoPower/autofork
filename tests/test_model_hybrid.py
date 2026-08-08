@@ -3,7 +3,7 @@ import json
 import numpy as np
 import pandas as pd
 from autofork.core.matrix import MATRIX_COLUMNS
-from autofork.core.model_hybrid import HybridMLPCNN, SG_GRID_SHAPE, HYBRID_TIER
+from autofork.core.model_hybrid import HybridMLPCNN, HYBRID_TIER, N_FEATURES, _Net
 from autofork.core.model import Regressor
 from autofork.core.training import EpochUpdate
 
@@ -23,9 +23,27 @@ def Xy(df):
     return X, y
 
 
-def test_grid_shape_constant():
-    assert SG_GRID_SHAPE == (2, 5)
-    assert SG_GRID_SHAPE[0] * SG_GRID_SHAPE[1] == 10
+def test_conv_branch_is_1d_over_the_gauges():
+    """The ten gauges are a length-10 signal, not a 2x5 image.
+
+    The Conv2d-over-a-synthetic-grid arrangement asserted an adjacency between
+    SG1 and SG6 that nothing on the bench supports. `padding="same"` is what
+    keeps the length at 10 for every kernel, so no (kernel, depth) pair can
+    produce a zero-length tensor and crash a trial.
+    """
+    import torch
+    from torch import nn
+
+    convs = [m for m in _Net().modules() if isinstance(m, nn.Conv1d)]
+    assert convs, "the conv branch must use Conv1d"
+    assert not [m for m in _Net().modules() if isinstance(m, nn.Conv2d)]
+    for kernel in (2, 3, 5):
+        net = _Net(kernel_size=kernel, n_conv_layers=2, pooling="none")
+        net.eval()
+        with torch.no_grad():
+            # Length survives the whole stack: flatten is channels x 10.
+            length = net.cnn[:-1](torch.zeros(1, 1, N_FEATURES)).shape[-1]
+        assert length == N_FEATURES
 
 
 def test_tier_attribute():
@@ -62,11 +80,20 @@ def test_hybrid_save_load_round_trip(tmp_path):
     np.testing.assert_allclose(m.predict(X[:5]), reloaded.predict(X[:5]), rtol=1e-5, atol=1e-5)
 
 
-def test_defaults_match_the_spec():
+def test_defaults_come_from_the_schema():
+    """The constructor holds no defaults of its own.
+
+    `batch_size` was 64 here against 32 in the schema for as long as both
+    existed; one source of truth is what stops that recurring.
+    """
+    from autofork.core.hyperparams import defaults_for
+
+    spec = defaults_for(HYBRID_TIER)
     model = HybridMLPCNN(seed=0)
-    assert model.batch_size == 64
-    assert model.weight_decay == 1e-5
-    assert model.epochs == 200
+    assert model.batch_size == spec["batch_size"]
+    assert model.weight_decay == spec["weight_decay"]
+    assert model.epochs == spec["epochs"]
+    assert model.lr == spec["lr"]
 
 
 def test_on_epoch_receives_one_update_per_epoch():
@@ -109,14 +136,17 @@ def test_early_stopping_reports_before_the_epoch_limit():
     assert seen[-1].epoch < 500
 
 
-def test_save_records_the_new_hyperparameters(tmp_path):
+def test_save_records_every_hyperparameter(tmp_path):
+    """The archive carries the whole dict, so load rebuilds the same graph."""
     X, y = Xy(fake_matrix(60))
-    model = HybridMLPCNN(seed=3, epochs=5, batch_size=16, weight_decay=1e-4)
+    model = HybridMLPCNN(
+        seed=3, epochs=5, batch_size=16, weight_decay=1e-4,
+        n_conv_layers=2, conv_channels=8, mlp_units=32, branch_proj_dim=16,
+    )
     model.fit(X, y)
     model.save(tmp_path)
-    config = json.loads((tmp_path / "model_arch.json").read_text(encoding="utf-8"))
-    assert config["batch_size"] == 16
-    assert config["weight_decay"] == 1e-4
+    saved = json.loads((tmp_path / "model_arch.json").read_text(encoding="utf-8"))
+    assert saved["hyperparams"] == model.hp
     reloaded = HybridMLPCNN.load(tmp_path)
     assert reloaded.batch_size == 16
     np.testing.assert_allclose(
@@ -124,15 +154,22 @@ def test_save_records_the_new_hyperparameters(tmp_path):
     )
 
 
-def test_load_tolerates_an_archive_without_the_new_keys(tmp_path):
-    """Runs saved before this change must still load."""
+def test_load_rejects_a_pre_conv1d_archive_by_name(tmp_path):
+    """A Conv2d state_dict has no route into a Conv1d net.
+
+    Fail by name rather than let `load_state_dict` raise a shape mismatch no
+    engineer can act on. The run folder's matrix and metrics stay readable.
+    """
+    import pytest
+
     X, y = Xy(fake_matrix(60))
     model = HybridMLPCNN(seed=3, epochs=5)
     model.fit(X, y)
     model.save(tmp_path)
     path = tmp_path / "model_arch.json"
     config = json.loads(path.read_text(encoding="utf-8"))
-    del config["batch_size"], config["weight_decay"]
+    del config["hyperparams"]
+    config["grid_shape"] = [2, 5]
     path.write_text(json.dumps(config), encoding="utf-8")
-    reloaded = HybridMLPCNN.load(tmp_path)
-    assert reloaded.batch_size == 64
+    with pytest.raises(ValueError, match="retrain"):
+        HybridMLPCNN.load(tmp_path)
