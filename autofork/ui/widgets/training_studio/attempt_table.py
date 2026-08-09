@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import math
 
-from PySide6.QtCore import QEvent, Qt
+from PySide6.QtCore import QEvent, Qt, Signal
 from PySide6.QtWidgets import (
     QHeaderView,
     QTableWidget,
@@ -16,10 +16,17 @@ COLUMNS = ("#", "Model", "Hyperparameters", "R² test", "MAE", "RMSE", "Verdict"
 
 # Named rather than indexed: the column order has already moved once, and every
 # hard-coded index is a silent mis-render waiting to happen.
+NUMBER = COLUMNS.index("#")
 HYPERPARAMS = COLUMNS.index("Hyperparameters")
 USED = COLUMNS.index("Used")
 
 MISSING = "—"
+
+# The row whose model the run actually uses. Text, not a background: the theme
+# already spends the row background on "being looked at" (selection), and the
+# two states are independent -- the selected row is usually also the used one,
+# and each must stay legible when it is not.
+IN_USE = "✓ IN USE"
 
 
 def _error_lines(metrics: dict, prefix: str) -> str:
@@ -43,6 +50,12 @@ def _error_lines(metrics: dict, prefix: str) -> str:
 
 
 class AttemptTable(QWidget):
+    """Attempt history, and the control that picks which attempt to adopt."""
+
+    # The attempt number, never a row index: `add` inserts at 0 and shifts every
+    # existing row down, so an index means a different attempt after each Train.
+    attempt_selected = Signal(int)
+
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self._rows_by_n: dict[int, int] = {}
@@ -51,7 +64,12 @@ class AttemptTable(QWidget):
         self.table.setHorizontalHeaderLabels(COLUMNS)
         self.table.verticalHeader().setVisible(False)
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
-        self.table.setSelectionMode(QTableWidget.NoSelection)
+        # The table is the selector for "Use this model": whole rows, one at a
+        # time. Without this the footer button could only ever mean the newest
+        # attempt, and nothing on screen said which one that was.
+        self.table.setSelectionMode(QTableWidget.SingleSelection)
+        self.table.setSelectionBehavior(QTableWidget.SelectRows)
+        self.table.itemSelectionChanged.connect(self._on_selection_changed)
         # Per pixel, not Qt's default per item: the hyperparameters cell is one
         # line per parameter, so a hybrid attempt (20 of them) is a 281px row
         # against a ~190px viewport. Per-item quantises the range to whole rows,
@@ -76,6 +94,21 @@ class AttemptTable(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.table)
+
+    # ---- selection -------------------------------------------------------
+    @property
+    def selected_attempt(self) -> int | None:
+        """The attempt number of the selected row, or None when none is."""
+        rows = self.table.selectionModel().selectedRows()
+        if not rows:
+            return None
+        item = self.table.item(rows[0].row(), NUMBER)
+        return None if item is None else item.data(Qt.UserRole)
+
+    def _on_selection_changed(self) -> None:
+        n = self.selected_attempt
+        if n is not None:
+            self.attempt_selected.emit(n)
 
     # ---- column widths ---------------------------------------------------
     def eventFilter(self, watched, event) -> bool:
@@ -145,6 +178,10 @@ class AttemptTable(QWidget):
                 # On a screen too narrow for the full column the lines elide;
                 # the joined form keeps every value reachable on hover.
                 item.setToolTip(" · ".join(pairs))
+            if column == NUMBER:
+                # What `selected_attempt` reads back, so no caller parses the
+                # display text to learn which attempt a row is.
+                item.setData(Qt.UserRole, record.n)
             self.table.setItem(0, column, item)
 
         # Qt does not grow a row for embedded newlines on its own. Every row, not
@@ -155,12 +192,21 @@ class AttemptTable(QWidget):
         # A new row can widen a column -- the first hybrid attempt after a
         # sklearn one, say -- so the split is recomputed, not just inherited.
         self._fit_columns()
+        # Qt carries an existing selection down with its row on insert, which is
+        # right about the model and wrong about intent: the engineer just pressed
+        # Train and is looking at what it produced. Selecting row 0 is also what
+        # keeps the default behaviour identical to the pre-selection one.
+        self.table.selectRow(0)
 
     def mark_chosen(self, n: int) -> None:
         for attempt_n, row in self._rows_by_n.items():
             item = self.table.item(row, USED)
             if item is not None:
-                item.setText("✓" if attempt_n == n else "")
+                item.setText(IN_USE if attempt_n == n else "")
+        # The column was sized for an empty cell; IN_USE is far wider, and widths
+        # are computed from content at insert time, not when a cell changes
+        # later. Without this the marker is clipped.
+        self._fit_columns()
 
     def clear(self) -> None:
         self.table.setRowCount(0)

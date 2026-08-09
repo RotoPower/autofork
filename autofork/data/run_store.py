@@ -79,10 +79,22 @@ class RunStore:
         self._write_meta(run_id, meta)
 
     def append_attempt(self, run_id: str, record) -> None:
-        """Add one training attempt to the run's history."""
+        """Add one training attempt to the run's history, keyed by its number.
+
+        Idempotent per attempt: the Studio lets an engineer adopt attempt 2,
+        then 3, then 2 again, and each adoption lands here. An attempt number is
+        unique within a run, so re-adopting replaces rather than duplicates.
+        """
         meta = self._read_meta(run_id)
         # .setdefault keeps runs written before attempts existed readable.
-        meta.setdefault("attempts", []).append(record.to_dict())
+        attempts = meta.setdefault("attempts", [])
+        entry = record.to_dict()
+        for index, existing in enumerate(attempts):
+            if existing.get("n") == record.n:
+                attempts[index] = entry
+                break
+        else:
+            attempts.append(entry)
         self._write_meta(run_id, meta)
 
     def set_chosen_attempt(self, run_id: str, n: int) -> None:

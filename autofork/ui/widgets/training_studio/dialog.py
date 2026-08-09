@@ -26,7 +26,7 @@ from autofork.core.hyperparams import (
     suggest_next,
 )
 from autofork.core.training import AttemptRecord
-from autofork.ui.theme import BADGE_STATES, amber_style
+from autofork.ui.theme import BADGE_STATES, COLORS, amber_style
 from autofork.ui.widgets.training_studio.attempt_table import AttemptTable
 from autofork.ui.widgets.training_studio.live_chart import LiveLossChart
 from autofork.ui.widgets.training_studio.model_panel import ModelPanel
@@ -38,6 +38,10 @@ from autofork.workers.training_worker import TrainingWorker
 # "Training" reads as training being done. Choosing the tier and setting its
 # hyperparameters are one panel and one decision, so they are one stage.
 STAGES = ("Model & hyperparameters", "Training", "Evaluation")
+
+# What the adopt button says with nothing to adopt yet. Every other state names
+# the attempt it means, which is the whole point of the button.
+USE_IDLE = "Use this model"
 
 
 def _badge(text: str) -> QLabel:
@@ -66,10 +70,17 @@ class TrainingStudioDialog(QDialog):
         self._matrix = None
         self._seed = 42
         self._attempt_count = 0
-        self._last_outcome = None
+        # Every attempt of this matrix, by number. Kept rather than overwritten
+        # so an earlier attempt can still be adopted: one TrainingOutcome is a
+        # fitted model (38 parameters for PCR, ~9k floats for the hybrid net)
+        # plus test-split-length arrays, so ten of them stay under a megabyte.
+        # `reset()` drops them with the matrix they belong to.
+        self._outcomes: dict[int, object] = {}
+        self._records: dict[int, AttemptRecord] = {}
+        self._selected = None
+        self._in_use = None
         self._training = False
         self._next_source = "manual"
-        self._last_record = None
         self._last_tuning = None
         self._results_window = None
         self._probed = False
@@ -148,6 +159,7 @@ class TrainingStudioDialog(QDialog):
         self.chart.set_progress_unit(progress_unit(self.model_panel.tier))
         self.model_panel.tier_changed.connect(self._on_tier_changed)
         self.attempts = AttemptTable()
+        self.attempts.attempt_selected.connect(self._on_attempt_selected)
 
         right = QVBoxLayout()
         right.addWidget(self.banner)
@@ -174,7 +186,7 @@ class TrainingStudioDialog(QDialog):
         note.setWordWrap(True)
         note.setStyleSheet(amber_style())
 
-        self.btn_use = QPushButton("Use this model")
+        self.btn_use = QPushButton(USE_IDLE)
         self.btn_use.setObjectName("Primary")
         self.btn_use.setEnabled(False)
         self.btn_use.clicked.connect(self._on_use)
@@ -228,9 +240,13 @@ class TrainingStudioDialog(QDialog):
         return self._attempt_count
 
     @property
-    def last_attempt_record(self):
-        """The AttemptRecord for the most recent attempt, or None."""
-        return self._last_record
+    def selected_attempt_record(self):
+        """The AttemptRecord the adopt button means, or None.
+
+        Not "the most recent": the engineer can select an earlier attempt, and
+        the run folder must record the one they adopted.
+        """
+        return self._records.get(self._selected)
 
     @property
     def last_tuning_result(self):
@@ -284,8 +300,10 @@ class TrainingStudioDialog(QDialog):
 
     def reset(self) -> None:
         self._attempt_count = 0
-        self._last_outcome = None
-        self._last_record = None
+        self._outcomes = {}
+        self._records = {}
+        self._selected = None
+        self._in_use = None
         self._last_tuning = None
         self._next_source = "manual"
         self.attempts.clear()
@@ -297,7 +315,7 @@ class TrainingStudioDialog(QDialog):
         self.btn_results.setVisible(False)
         if self._results_window is not None:
             self._results_window.close()
-        self.btn_use.setEnabled(False)
+        self._refresh_use_button()
         self._refresh_stages()
 
     # ---- actions ---------------------------------------------------------
@@ -369,13 +387,68 @@ class TrainingStudioDialog(QDialog):
         self.btn_stop.setEnabled(False)
 
     def _on_use(self) -> None:
-        if self._last_outcome is None:
+        outcome = self._outcomes.get(self._selected)
+        if outcome is None:
             return
-        self.attempts.mark_chosen(self._attempt_count)
-        self.model_accepted.emit(self._last_outcome)
+        self._in_use = self._selected
+        self.attempts.mark_chosen(self._in_use)
+        self._refresh_use_button()
+        self.model_accepted.emit(outcome)
 
     def _on_suggestion(self, suggestion) -> None:
         self.model_panel.set_values(suggestion.values)
+
+    def _on_attempt_selected(self, n: int) -> None:
+        """Point the footer button, the banner and the chart caption at `n`."""
+        if n not in self._records:
+            return
+        self._selected = n
+        record = self._records[n]
+        # The tier of *this* attempt, not the panel's: attempts may differ in
+        # tier, and the unit word ("epoch" vs "component") comes with it.
+        self.banner.set_verdict(
+            record.verdict,
+            suggest_next(record.verdict, record.tier, record.hyperparams),
+            progress_unit(record.tier),
+        )
+        self.chart.set_viewing(n)
+        self._refresh_use_button()
+
+    def _refresh_use_button(self) -> None:
+        """Name the attempt the button adopts, and say when it is already in use.
+
+        Disabling after adoption is not only feedback: `_on_use` reaches
+        `main_window`'s `append_attempt`, so a second click would write the same
+        attempt into `run_meta.json` twice.
+        """
+        record = self._records.get(self._selected)
+        if record is None:
+            self.btn_use.setText(USE_IDLE)
+            self.btn_use.setEnabled(False)
+            self.btn_use.setStyleSheet("")
+            return
+        if self._selected == self._in_use:
+            self.btn_use.setText(f"✓ Attempt #{record.n} in use")
+            self.btn_use.setEnabled(False)
+            self.btn_use.setStyleSheet("")
+            return
+        self.btn_use.setEnabled(True)
+        if not record.verdict.beats_baseline:
+            # No tier and no R²: a good-looking number beside a warning softens
+            # it, and the warning is the message. Amber is set locally rather
+            # than through amber_style(), which builds a bordered advisory box.
+            self.btn_use.setText(f"⚠ Use attempt #{record.n} · below baseline")
+            self.btn_use.setStyleSheet(
+                f"background:{COLORS['amber']}; color:#FFFFFF; border:none;"
+            )
+            return
+        r2 = record.metrics.get("r2_test")
+        score = "" if r2 is None else f" · R² {r2:.3f}"
+        self.btn_use.setText(f"Use attempt #{record.n} · {record.tier}{score}")
+        # Cleared, not overwritten: a stylesheet left in place shadows the
+        # global QPushButton#Primary rule and the button never looks primary
+        # again.
+        self.btn_use.setStyleSheet("")
 
     # ---- worker signals --------------------------------------------------
     def _on_epoch(self, update) -> None:
@@ -384,7 +457,7 @@ class TrainingStudioDialog(QDialog):
     def _on_finished(self, outcome) -> None:
         self.chart.flush()
         self._attempt_count += 1
-        self._last_outcome = outcome
+        self._outcomes[self._attempt_count] = outcome
 
         # The space belongs to the search that proposed this configuration, so
         # it is recorded only on the attempt that actually used it.
@@ -396,23 +469,18 @@ class TrainingStudioDialog(QDialog):
             search_space=self._last_tuning.search_space if tuned else None,
             configs=self._last_tuning.configs if tuned else None,
         )
-        self._last_record = record
+        self._records[record.n] = record
         self._next_source = "manual"
+        # Filled before the row exists: `add` selects the new row, which lands
+        # in `_on_attempt_selected`, which reads `_records`. That handler is
+        # what fills the banner and the footer button for this attempt.
         self.attempts.add(record)
 
         if outcome.epochs_run and is_iterative(outcome.tier):
             # The engineer's own run beats the probe as a rate measurement.
             self.model_panel.set_rate(outcome.duration_s / outcome.epochs_run)
 
-        suggestion = suggest_next(
-            outcome.verdict, outcome.tier, outcome.hyperparams
-        )
-        self.banner.set_verdict(
-            outcome.verdict, suggestion, progress_unit(outcome.tier)
-        )
-
         self._set_training(False)
-        self.btn_use.setEnabled(True)
         self._refresh_stages()
 
     def _on_trial(self, index: int, total: int, record) -> None:

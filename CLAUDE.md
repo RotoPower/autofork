@@ -516,6 +516,55 @@ fails `0 > 0` on the pre-fix code only once both are present). **Accepted cost:*
 the wheel no longer snaps to row boundaries, so a row can sit half-visible; a
 half-visible row you can finish scrolling beats a whole row you cannot reach.
 
+The Use button names the attempt it adopts (2026-08-09): "Use this model" sat in
+the footer meaning the most recent attempt, and nothing on screen said which one
+that was — the engineer reported it as discomfort rather than a wrong result,
+which is what an invisible referent feels like. `AttemptTable` was also
+`NoSelection`, so an earlier attempt could be read and not chosen, and the
+history exists to make exactly that comparison. The table is now the selector
+(`SingleSelection` + `SelectRows`, signal `attempt_selected`), the footer button
+reads `Use attempt #2 · hybrid-mlp-cnn · R² 0.883`, and the verdict banner
+follows the selection using **that attempt's** tier for `progress_unit`, never
+the panel's. No `core/` module changed.
+
+`TrainingStudioDialog` keeps `_outcomes`/`_records` keyed by attempt number
+instead of one overwritten `_last_outcome`; ten outcomes stay under a megabyte
+(PCR is 38 parameters, the hybrid net ~9k floats, plus test-split arrays) and
+`reset()` drops them with their matrix. **`last_attempt_record` is renamed
+`selected_attempt_record`** — left alone it would have recorded attempt #4 as
+chosen while the engineer adopted #2, so the run folder disagreed with memory.
+Deleted, not aliased.
+
+Three ordering rules. `add()` **selects row 0 explicitly**: Qt carries an
+existing selection down with its row on insert, correct about the model and
+wrong about intent. `_on_finished` fills `_records[n]` **before** calling
+`attempts.add()`, because `add` selects, which reaches `_on_attempt_selected`,
+which reads `_records` — that handler is what now fills the banner and the
+button. `mark_chosen()` must call `_fit_columns()`: the `Used` column was sized
+for an empty cell and `✓ IN USE` is far wider, the same clipping the
+`Polynomial` header hit. Selection background (`#DBEAFE`, from the theme) means
+"being looked at"; `IN_USE` text means "being used" — independent states, so
+they may not share a channel.
+
+The button carries three other states: `Use this model` disabled with no
+attempts, `✓ Attempt #2 in use` disabled once adopted, and
+`⚠ Use attempt #2 · below baseline` enabled and amber when
+`verdict.beats_baseline` is false — **warns, never blocks**, and drops the tier
+and R² there because a good number beside a warning softens it. Amber is a local
+stylesheet, not `amber_style()` (which builds a bordered advisory box), and the
+normal path **clears** the stylesheet or it shadows `QPushButton#Primary`
+permanently. Disabling after adoption also closed a duplicate: `_on_use` reaches
+`main_window`'s `append_attempt`, so two clicks wrote the same attempt twice.
+Adopting #2, then #3, then #2 again slipped past that guard, so
+`append_attempt` is now **keyed by attempt number** — replace, not append.
+
+The loss curve is **not** replayed (that would mean storing every epoch series,
+and the curve does not inform adoption). `LiveLossChart.set_viewing(n)` captions
+it `Showing attempt #4 · selected attempt #2` instead. That caption label now
+has **two writers** — the one-point sweep note and this one, both true at once
+when a pinned-`k` attempt is not the selected one — so `_refresh_caption` joins
+the notes in one place and neither writer sets the caption directly.
+
 ## What AutoFork Is
 
 Desktop **analysis and recommendation** app (PySide6) for a front-fork durability

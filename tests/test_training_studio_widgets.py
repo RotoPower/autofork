@@ -9,7 +9,13 @@ from autofork.core.hyperparams import (
 from autofork.core.tuning import WARN_SECONDS
 from autofork.core.training import AttemptRecord, ConvergenceVerdict, EpochUpdate
 from autofork.ui.theme import COLORS
-from autofork.ui.widgets.training_studio.attempt_table import COLUMNS, AttemptTable
+from autofork.ui.theme import build_qss
+from autofork.ui.widgets.training_studio.attempt_table import (
+    COLUMNS,
+    IN_USE,
+    USED,
+    AttemptTable,
+)
 from autofork.ui.widgets.training_studio.live_chart import LiveLossChart
 from autofork.ui.widgets.training_studio.model_panel import ModelPanel
 from autofork.ui.widgets.training_studio.verdict_banner import VerdictBanner
@@ -251,9 +257,53 @@ def test_mark_chosen_flags_one_row_only(qtbot):
     table.add(record(2))
     table.mark_chosen(1)
     table.mark_chosen(2)
-    used = len(COLUMNS) - 1
-    texts = [table.table.item(row, used).text() for row in range(2)]
-    assert texts.count("✓") == 1
+    texts = [table.table.item(row, USED).text() for row in range(2)]
+    assert texts.count(IN_USE) == 1
+
+
+def test_mark_chosen_leaves_the_used_column_wide_enough(qtbot):
+    """The column is sized for an empty cell until the marker lands in it.
+
+    Shown and themed, per the standing rule: an unlaid-out table reports widths
+    that have nothing to do with the screen, and the theme's font is what the
+    text is actually measured in.
+    """
+    table = AttemptTable()
+    qtbot.addWidget(table)
+    table.setStyleSheet(build_qss())
+    table.show()
+    qtbot.waitExposed(table)
+    table.add(record(1))
+    table.mark_chosen(1)
+    needed = table.table.fontMetrics().horizontalAdvance(IN_USE)
+    assert table.table.columnWidth(USED) >= needed
+
+
+def test_selecting_a_row_emits_its_attempt_number(qtbot):
+    """The number, not the row index -- rows shift down on every insert."""
+    table = AttemptTable()
+    qtbot.addWidget(table)
+    received = []
+    table.attempt_selected.connect(received.append)
+    table.add(record(1))
+    table.add(record(2))
+    table.add(record(3))
+    # Bottom row is attempt 1, at row index 2.
+    table.table.selectRow(2)
+    assert received[-1] == 1
+    assert table.selected_attempt == 1
+
+
+def test_a_new_attempt_takes_the_selection(qtbot):
+    """The engineer just pressed Train; that is what they are looking at."""
+    table = AttemptTable()
+    qtbot.addWidget(table)
+    table.add(record(1))
+    table.add(record(2))
+    table.table.selectRow(1)
+    assert table.selected_attempt == 1
+    table.add(record(3))
+    assert table.selected_attempt == 3
 
 
 def test_clear_empties_the_table(qtbot):

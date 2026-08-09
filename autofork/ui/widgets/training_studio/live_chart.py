@@ -31,6 +31,8 @@ class LiveLossChart(QWidget):
         self._val: list[float] = []
         self._last_draw = 0.0
         self._caption = ""
+        self._attempt = 0
+        self._viewing = None
         # Renamed per tier: an epoch loop reports epochs, a closed-form sweep
         # reports components. Both arrive through the same EpochUpdate.
         self._unit = "epoch"
@@ -90,9 +92,20 @@ class LiveLossChart(QWidget):
     def start_attempt(self, n: int) -> None:
         self._epochs, self._train, self._val = [], [], []
         self._attempt = n
+        self._viewing = n
         self._last_draw = 0.0
-        self._set_caption("")
+        self._refresh_caption()
         self._render_empty(f"Attempt {n} — waiting for the first {self._unit}…")
+
+    def set_viewing(self, n: int | None) -> None:
+        """Name the attempt the rest of the Studio is describing.
+
+        The curve is not replayed -- only the last run's series is kept -- so
+        when the engineer selects an older attempt the plot would otherwise be
+        read as that attempt's. The caption says whose it is instead.
+        """
+        self._viewing = n
+        self._refresh_caption()
 
     def append(self, update) -> None:
         self._epochs.append(update.epoch)
@@ -112,7 +125,25 @@ class LiveLossChart(QWidget):
         knows it reported one point and no more.
         """
         self._redraw()
-        self._set_caption(self._pinned_note())
+        self._refresh_caption()
+
+    def _refresh_caption(self) -> None:
+        """Compose the caption from every note that holds, in one place.
+
+        Two writers now share this one line and both can hold at once -- a
+        one-point sweep whose attempt is not the selected one -- so neither may
+        set the caption directly or it would overwrite the other.
+        """
+        notes = [note for note in (self._viewing_note(), self._pinned_note()) if note]
+        self._set_caption(" · ".join(notes))
+
+    def _viewing_note(self) -> str:
+        """Whose curve this is, when it is not the one being described."""
+        if self._viewing is None or not self._attempt:
+            return ""
+        if self._viewing == self._attempt:
+            return ""
+        return f"Showing attempt #{self._attempt} · selected attempt #{self._viewing}"
 
     def _pinned_note(self) -> str:
         """Why a finished sweep has a single point, when it does.
@@ -139,6 +170,8 @@ class LiveLossChart(QWidget):
 
     def clear(self) -> None:
         self._epochs, self._train, self._val = [], [], []
+        self._attempt = 0
+        self._viewing = None
         self._set_caption("")
         self._render_empty("Pick a model and press Train to see the loss curve.")
 

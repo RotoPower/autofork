@@ -129,6 +129,17 @@ def test_attempts_append_in_order(tmp_path):
     assert meta["attempts"][0]["verdict"]["state"] == "converged"
 
 
+def test_re_adopting_an_attempt_replaces_its_entry(tmp_path):
+    """The Studio lets an engineer adopt 2, then 1, then 2 again."""
+    store = RunStore(tmp_path)
+    store.create_run("r1", {}, [1.0] * 10, 42, matrix())
+    store.append_attempt("r1", make_record(1, r2=0.2))
+    store.append_attempt("r1", make_record(2, r2=0.9))
+    store.append_attempt("r1", make_record(1, r2=0.2))
+    meta = json.loads((tmp_path / "r1" / "run_meta.json").read_text(encoding="utf-8"))
+    assert [a["n"] for a in meta["attempts"]] == [1, 2]
+
+
 def test_set_chosen_marks_exactly_one_attempt(tmp_path):
     store = RunStore(tmp_path)
     store.create_run("r1", {}, [1.0] * 10, 42, matrix())

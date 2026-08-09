@@ -618,7 +618,7 @@ class MainWindow(QMainWindow):
         if self.current_run_id:
             # The Studio already built this record, and it carries whether the
             # attempt came from a search; rebuilding it here would lose that.
-            record = self.studio.last_attempt_record
+            record = self.studio.selected_attempt_record
             if record is not None:
                 self.store.append_attempt(self.current_run_id, record)
                 self.store.set_chosen_attempt(self.current_run_id, record.n)

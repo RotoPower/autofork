@@ -1,6 +1,8 @@
 """Studio dialog wiring. Training runs synchronously here: the tests drive the
 worker directly rather than through its thread, so there is nothing to wait on.
 """
+from dataclasses import replace
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -8,7 +10,8 @@ import pytest
 from autofork.core.hyperparams import HyperparamError, defaults_for
 from autofork.core.matrix import MATRIX_COLUMNS
 from autofork.core.training import AttemptRecord, ConvergenceVerdict
-from autofork.ui.widgets.training_studio.attempt_table import COLUMNS
+from autofork.ui.theme import COLORS
+from autofork.ui.widgets.training_studio.attempt_table import COLUMNS, IN_USE, USED
 from autofork.ui.widgets.training_studio.dialog import STAGES, TrainingStudioDialog
 
 # What the 280 px rail leaves the status label once margins are taken, measured
@@ -157,10 +160,63 @@ def test_use_this_model_emits_the_outcome_and_marks_the_attempt(studio):
     assert len(received) == 1
     assert received[0].model is not None
     chosen = [
-        studio.attempts.table.item(row, len(COLUMNS) - 1).text()
+        studio.attempts.table.item(row, USED).text()
         for row in range(studio.attempts.table.rowCount())
     ]
-    assert chosen.count("✓") == 1
+    assert chosen.count(IN_USE) == 1
+
+
+def test_the_use_button_names_the_attempt_it_adopts(studio):
+    train_once(studio)
+    text = studio.btn_use.text()
+    assert "#1" in text
+    assert "hybrid-mlp-cnn" in text
+
+
+def test_selecting_an_older_attempt_moves_the_button_and_the_banner(studio):
+    train_once(studio)
+    train_once(studio)
+    assert "#2" in studio.btn_use.text()
+    studio.attempts.table.selectRow(1)  # bottom row is attempt 1
+    assert "#1" in studio.btn_use.text()
+    assert studio.selected_attempt_record.n == 1
+    # The chart still shows the last run, and says so rather than implying it is
+    # attempt 1's.
+    assert "#2" in studio.chart.caption_text
+    assert "#1" in studio.chart.caption_text
+
+
+def test_adopting_uses_the_selected_attempt_not_the_newest(studio):
+    train_once(studio)
+    first = studio._outcomes[1]
+    train_once(studio)
+    studio.attempts.table.selectRow(1)
+    received = []
+    studio.model_accepted.connect(received.append)
+    studio.btn_use.click()
+    assert received[0] is first
+
+
+def test_the_button_disables_once_its_attempt_is_in_use(studio):
+    """A second click would append the same attempt to run_meta.json twice."""
+    train_once(studio)
+    studio.btn_use.click()
+    assert studio.btn_use.isEnabled() is False
+    assert "in use" in studio.btn_use.text()
+    train_once(studio)
+    assert studio.btn_use.isEnabled() is True
+
+
+def test_a_below_baseline_attempt_warns_but_stays_adoptable(studio):
+    train_once(studio)
+    record = studio._records[1]
+    studio._records[1] = replace(
+        record, verdict=replace(record.verdict, beats_baseline=False)
+    )
+    studio._on_attempt_selected(1)
+    assert studio.btn_use.isEnabled() is True
+    assert "below baseline" in studio.btn_use.text()
+    assert COLORS["amber"] in studio.btn_use.styleSheet()
 
 
 def test_stage_badges_advance_with_progress(studio):
@@ -327,19 +383,19 @@ def test_a_search_does_not_count_as_an_attempt(studio):
 def test_an_attempt_after_a_search_is_recorded_as_tuned(studio):
     tune_once(studio)
     train_once(studio)
-    assert studio.last_attempt_record.source == "tuned"
+    assert studio.selected_attempt_record.source == "tuned"
 
 
 def test_the_attempt_after_that_is_manual_again(studio):
     tune_once(studio)
     train_once(studio)
     train_once(studio)
-    assert studio.last_attempt_record.source == "manual"
+    assert studio.selected_attempt_record.source == "manual"
 
 
 def test_an_attempt_without_tuning_is_manual(studio):
     train_once(studio)
-    assert studio.last_attempt_record.source == "manual"
+    assert studio.selected_attempt_record.source == "manual"
 
 
 def test_the_banner_entry_point_reaches_the_search(studio, monkeypatch):
@@ -477,14 +533,14 @@ def test_a_tuned_attempt_records_the_space_it_came_from(studio):
     small_space(studio)
     tune_once(studio)
     train_once(studio)
-    assert studio.last_attempt_record.search_space
-    assert studio.last_attempt_record.configs == 4
+    assert studio.selected_attempt_record.search_space
+    assert studio.selected_attempt_record.configs == 4
 
 
 def test_a_manual_attempt_records_no_space(studio):
     train_once(studio)
-    assert studio.last_attempt_record.search_space is None
-    assert studio.last_attempt_record.configs is None
+    assert studio.selected_attempt_record.search_space is None
+    assert studio.selected_attempt_record.configs is None
 
 
 def test_a_pinned_component_count_still_draws_a_visible_curve(qtbot):
