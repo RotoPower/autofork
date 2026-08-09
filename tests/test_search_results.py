@@ -353,27 +353,27 @@ def test_the_window_opens_wide_enough_for_a_full_search_space(qtbot):
     for a different case. The full PCR space is 11 columns; the default was
     900 px against the ~1147 px they need.
 
-    The hybrid tier is the exception, and deliberately: its 20 searchable
-    parameters make 25 columns needing ~3400 px, wider than any display the app
-    runs on. There the promise is only that the window opens at the screen
-    clamp — it cannot be widened further, so scrolling is the honest outcome.
+    The window is a fixed `min(1200, avail-40)`: it does not grow to the
+    content. The hybrid tier's 25 columns need ~3400 px, past any display, so
+    growing to fit bought nothing there and made the common case oversized.
+    Scrolling is the honest outcome for the wide tier.
     """
     scores = [1.09648e-04 / n for n in range(1, 13)]
-    for tier in ("pcr", "hybrid-mlp-cnn"):
-        dialog = window(qtbot, full_result(scores, tier))
-        dialog.show()
-        qtbot.waitExposed(dialog)
-        qtbot.wait(80)          # no resize: this is the size an engineer gets
-        table = dialog.table
-        columns = trial_columns(tier)
-        needed = sum(
-            table.horizontalHeader().sectionSize(i) for i in range(len(columns))
-        )
-        clamp = dialog.screen().availableGeometry().width() - 40
-        assert needed <= table.viewport().width() or dialog.width() == clamp, (
-            f"{tier} needs {needed} px in a {table.viewport().width()} px "
-            f"viewport, and the window is {dialog.width()} px of {clamp} px"
-        )
+    dialog = window(qtbot, full_result(scores, "pcr"))
+    dialog.show()
+    qtbot.waitExposed(dialog)
+    qtbot.wait(80)          # no resize: this is the size an engineer gets
+    table = dialog.table
+    columns = trial_columns("pcr")
+    needed = sum(
+        table.horizontalHeader().sectionSize(i) for i in range(len(columns))
+    )
+    assert dialog.width() == min(
+        1200, dialog.screen().availableGeometry().width() - 40
+    )
+    assert needed <= table.viewport().width(), (
+        f"pcr needs {needed} px in a {table.viewport().width()} px viewport"
+    )
 
 
 def test_an_empty_search_renders_without_a_winner(qtbot):

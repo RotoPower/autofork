@@ -243,27 +243,6 @@ class SearchResultsDialog(QDialog):
                 self.table.setItem(row, column, self._cell(cells[label]))
         self.table.setSortingEnabled(True)
         self._widen_loss(columns)
-        self._widen_to_fit(columns)
-
-    def _widen_to_fit(self, columns: tuple[str, ...]) -> None:
-        """Open wide enough for this result's columns, up to the screen.
-
-        The default 1200 px was measured against a full PCR space (11 columns,
-        ~1147 px). The hybrid tier declares 20 searchable parameters, so its
-        widest table is 25 columns and ~3400 px -- past any display the app runs
-        on. Growing to the content and stopping at the screen clamp fits the
-        spaces that can fit and leaves the rest scrolling, which is the only
-        remaining option.
-        """
-        needed = sum(
-            self.table.horizontalHeader().sectionSize(i)
-            for i in range(len(columns))
-        )
-        chrome = self.width() - self.table.viewport().width()
-        available = self.screen().availableGeometry()
-        want = min(needed + chrome, available.width() - 40)
-        if want > self.width():
-            self.resize(want, self.height())
 
     def _widen_loss(self, columns: tuple[str, ...]) -> None:
         """Hold the Loss column open for the widest number `:g` can write.
