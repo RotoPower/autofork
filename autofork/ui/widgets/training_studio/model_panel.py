@@ -859,11 +859,28 @@ class ModelPanel(QWidget):
             self.form.addRow(host)
             return
 
-        # A range is two short fields, which the field column holds beside the
-        # tick — so it keeps the compact one-row shape rather than spanning.
+        # A ticked range takes the same shape as a ticked choice: the tick spans
+        # its own line and the bounds sit indented beneath it.
+        #
+        # Measured, on the hybrid tier's 13 default ticks in the 252 px viewport
+        # the 280 px rail affords. Beside the tick the row needs 271 px — a
+        # ~129 px label, two 60 px fields and their separator — so it was clipped
+        # 19 px, and with the form's horizontal scrollbar deliberately off the
+        # `high` bound was not merely offscreen but unreachable. Spanning the row
+        # (tick included) only recovered 15 px of the original 286; the label and
+        # both bounds do not fit one line at any field width that still renders
+        # `0.0001` (55 px), which is the value the engineer is here to read.
+        # On its own line each field gets ~117 px instead of ~50.
+        #
+        # Accepted cost: 13 ticked parameters cost ~13 more lines, so the form
+        # scrolls further vertically. It already did (837 px of form in 313 px of
+        # viewport); a vertical scrollbar is a control the engineer can see and
+        # use, which is exactly what the suppressed horizontal one was not.
+        self.form.addRow(check)
         host = QWidget()
         row = QHBoxLayout(host)
-        row.setContentsMargins(0, 0, 0, 0)
+        # Indented under its tick, the same subordination the choice row uses.
+        row.setContentsMargins(_SEARCH_INDENT_PX, 0, 0, 0)
         row.setSpacing(4)
         low = QLineEdit(self._format(spec, spec.low))
         high = QLineEdit(self._format(spec, spec.high))
@@ -878,4 +895,4 @@ class ModelPanel(QWidget):
         row.addWidget(low, 1)
         row.addWidget(QLabel("‥"))
         row.addWidget(high, 1)
-        self.form.addRow(check, host)
+        self.form.addRow(host)

@@ -299,6 +299,25 @@ ticked}: at the default 860 px nothing scrolls and no row exceeds the viewport
 width. Below ~700 px of dialog height PCR scrolls again — which is what the
 `QScrollArea` is now for, a fallback rather than the normal state.
 
+**A ticked range takes two lines after all (2026-08-09).** The one-row shape
+above held while the widest label was PCR's; the hybrid tier's are longer, and
+beside its tick a range row measured **271 px against the 252 px viewport** — a
+~129 px label, two 60 px fields and their separator — so it was clipped 19 px
+(286 px and 34 px before the tick was folded into the row). The suppressed
+horizontal scrollbar is what turned that into the reported defect: the `high`
+bound was **unreachable**, not merely offscreen. There is no field width that
+fixes it — `0.0001` alone is 55 px, and the label plus two bounds do not share
+one line at 252 px. A ticked range now spans its tick and indents the bounds
+beneath, exactly the choice row's shape; each field goes from ~50 px to ~117 px.
+**Accepted cost:** 13 default ticks cost ~13 more lines, so the form scrolls
+further vertically — a visible scrollbar beats a hidden one. Verified across
+both tiers × {default ticks, all ticked}: `horizontalScrollBar().maximum() == 0`
+and every bound has ≥59 px of slack. **The test must build the real
+`TrainingStudioDialog`, `show()` it, and apply `build_qss()`** — a standalone
+`ModelPanel` takes whatever width it asks for (the 280 px rail exists only in the
+dialog) and the unthemed font measures the label 129 px short of what clips;
+without all three it passes against the unfixed widget.
+
 The search budget is derived, not typed (2026-08-02): the Configs field is
 deleted. It asked the engineer for a number they had no way to choose — answering
 it well needed TPE's startup behaviour, how much of a space a given sample count
@@ -381,11 +400,12 @@ above and its sequel came from: moving Loss to the front handed the squeeze to
 so the header showed its own middle and read `yno`. It is now off, and the window
 opens at `min(1200, avail−40)` rather than 900, because a full PCR space is
 1147 px and scrolled on the very case the window exists for. Reaching a wide
-column by scrolling to it whole beats being shown a squeezed one. (Amended
-2026-08-06: `set_result` now also calls `_widen_to_fit`, growing the window to
-the result's own columns and stopping at the screen clamp. The hybrid tier's 20
-searchable parameters make 25 columns needing ~3400 px — past any display — so
-the promise there is the clamp, not a table that fits.)
+column by scrolling to it whole beats being shown a squeezed one. (`set_result`
+briefly grew the window to its own columns, `_widen_to_fit`, 2026-08-06;
+**reverted 2026-08-09** — the hybrid tier's 25 columns need ~3400 px, so it hit
+the screen clamp and still scrolled, buying nothing there while opening the
+window full-screen-wide everywhere else. The size is a fixed
+`min(1200, avail−40)` again.)
 
 **A width assertion must show the dialog first, and dress it in `build_qss()`.**
 An unlaid-out table reports a stretched 126 px that collapses to 76 px on screen,

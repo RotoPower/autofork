@@ -827,6 +827,59 @@ def test_the_dropdown_never_elides_a_tier_name(qtbot):
     assert view.minimumWidth() >= widest
 
 
+def test_both_bounds_of_every_searched_range_are_readable_in_full(qtbot):
+    """The reported defect: on the hybrid tier the range boxes were too small to
+    show their own min and max, and the fix could not be to scroll sideways.
+
+    Beside its tick a range row needed 271 px of the 252 px viewport the 280 px
+    rail affords -- a ~129 px label, two 60 px fields and their separator -- so
+    it was clipped 19 px. The form's horizontal scrollbar is deliberately off,
+    which made the clipped `high` bound unreachable rather than merely offscreen.
+
+    Asserted inside the real dialog, shown and themed. Standalone and unlaid-out
+    the panel reports whatever width it asked for, so the assertion passes
+    against the unfixed widget; the 280 px rail only exists in the dialog, and
+    the theme's larger font is what pushes the label to 129 px. Both tick states
+    are covered because the tier-2 parameters carry the longest labels.
+    """
+    from PySide6.QtWidgets import QApplication
+
+    from autofork.ui.theme import build_qss
+    from autofork.ui.widgets.training_studio.dialog import TrainingStudioDialog
+
+    QApplication.instance().setStyleSheet(build_qss())
+    for tier in ("pcr", "hybrid-mlp-cnn"):
+        for tick_all in (False, True):
+            dialog = TrainingStudioDialog()
+            qtbot.addWidget(dialog)
+            panel = dialog.model_panel
+            panel.set_tier(tier)
+            panel.set_tuning(True)
+            if tick_all:
+                for check in list(panel.search_checks.values()):
+                    if check.isEnabled() and not check.isChecked():
+                        check.setChecked(True)
+            dialog.show()
+            qtbot.waitExposed(dialog)
+            qtbot.wait(80)
+
+            where = f"{tier}, {'all ticked' if tick_all else 'default ticks'}"
+            assert panel.form_scroll.horizontalScrollBar().maximum() == 0, (
+                f"{where}: the form scrolls sideways behind a hidden scrollbar"
+            )
+            metrics = panel.form_host.fontMetrics()
+            for name, editor in panel.editors.items():
+                if not name.endswith(("_low", "_high")):
+                    continue
+                # Qt's own frame and text margins, which the text sits inside.
+                needed = metrics.horizontalAdvance(editor.text()) + 14
+                assert editor.width() >= needed, (
+                    f"{where}: {name} shows {editor.width()} px of "
+                    f"{needed} px for {editor.text()!r}"
+                )
+            dialog.close()
+
+
 def test_the_combo_carries_the_full_tier_name_as_a_tooltip(qtbot):
     from autofork.ui.widgets.training_studio.model_panel import ModelPanel, TIER_LABELS
 
