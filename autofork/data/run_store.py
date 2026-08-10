@@ -38,6 +38,7 @@ class RunStore:
         target: list[float],
         seed: int,
         matrix_df: pd.DataFrame,
+        source: dict | None = None,
     ) -> Path:
         folder = self._folder(run_id)
         folder.mkdir(parents=True, exist_ok=True)
@@ -49,6 +50,9 @@ class RunStore:
             "target": list(target),
             "seed": seed,
             "matrix_rows": int(len(matrix_df)),
+            # Provenance for when bench data lands (M5): where this matrix
+            # came from. Runs written before this key stay readable.
+            "source": source or {"kind": "generated"},
             "attempts": [],
             "model_tier": None,
             "trained": False,

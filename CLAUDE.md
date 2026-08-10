@@ -631,6 +631,35 @@ channel combo, and `set_box_aspect` from the geometry extents is what keeps α
 visually true. See
 `docs/superpowers/specs/2026-08-10-3d-front-fork-rig-design.md`.
 
+Matrix import (2026-08-10): the Matrix panel gains an `Import…` button beside
+Export — enabled from app start, since import is how the first matrix can
+arrive. One general path: any CSV/XLSX whose columns carry `angle`, `load`,
+`SG1..SG10` (case-insensitive, trimmed; extras ignored and reported; first
+sheet only) becomes the active matrix, so the app's own exports round-trip.
+Parsing is pure (`core/matrix_import.py`) and runs off-thread
+(`IterationWorker.import_matrix`), which emits `import_ready` **without
+touching worker state** — adoption happens only after the modal
+`ImportPreviewDialog` is accepted, through `adopt_matrix`, so a cancelled
+preview leaves the active matrix and model alone. The envelope is **derived
+from the file** (exact min/max; increment = median spacing between
+gap-clustered centres, `CLUSTER_REL_TOL = 0.005` of span — clustering informs
+the guess and nothing else) and the six fields are editable in the preview;
+the accepted values fill the main form so `_read_envelope()`, the row estimate
+and the rig stay consistent with the run. **Values are stored exactly as
+read** (user decision over cluster-and-snap): jitter, rows below
+`MIN_TRAIN_ROWS` (pinned equal to `training_worker.MIN_ROWS` by a test — core
+cannot import the Qt worker), fewer than 4 angle levels, and non-uniform
+spacing produce warnings, never modification. Cell errors collect in one pass
+naming the spreadsheet row (header = row 1) and column;
+`format_error_report` caps the joined message at 10 lines. `run_meta.json`
+gains `source` (`{"kind": "generated"}` default, `{"kind": "imported", "file":
+…}` on import; older runs lack the key and stay readable); an imported run
+stores the form target only if it validates, else `[]` — Predict re-validates
+its own form at click time. `parse_envelope_value` moved into
+`core/envelope.py` so the preview dialog and `MainWindow._parse_float` share
+one implementation. See
+`docs/superpowers/specs/2026-08-10-matrix-import-design.md`.
+
 ## What AutoFork Is
 
 Desktop **analysis and recommendation** app (PySide6) for a front-fork durability
@@ -672,6 +701,7 @@ autofork/
 │   ├── envelope.py      # F1: validation, grid enumeration, snap-to-increment
 │   ├── strain.py        # F3.2: generate_strain() stub — SEAM #1 + target validation
 │   ├── matrix.py        # F3.1/3.3: sweep grid → DataFrame (index,angle,load,SG1..SG10)
+│   ├── matrix_import.py # CSV/XLSX import: parse + validate + envelope guess + issues
 │   ├── model.py         # F3.4: Regressor protocol + split_matrix + tier registry/make_regressor — SEAM #2
 │   ├── model_pcr.py     # F3.4: PCRRegressor ([scaler]→[poly]→PCA→[head]) — default tier
 │   ├── model_hybrid.py  # F3.4/M6: HybridMLPCNN (PyTorch) — Conv1d(10)+MLP → (angle,load)
@@ -689,6 +719,7 @@ autofork/
 │   ├── theme.py         # DESIGN.md tokens → global QSS + matplotlib rc + BADGE_STATES
 │   ├── widgets/
 │   │   ├── fork_rig_3d.py            # PRD §10/M6: 3D rig posed at the recommendation + its pop-out window
+│   │   ├── import_preview_dialog.py  # modal confirm for an imported matrix (editable envelope)
 │   │   ├── metric_card.py            # training-summary metric tile (R²/MAE)
 │   │   ├── training_charts.py        # matplotlib FigureCanvasQTAgg diagnostics
 │   │   ├── training_report_dialog.py # pop-out training report (charts + metrics)

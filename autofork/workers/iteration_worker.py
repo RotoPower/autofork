@@ -6,10 +6,13 @@ is moved to a QThread; the slots are invoked via queued connections.
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 from PySide6.QtCore import QObject, Signal, Slot
 
 from autofork.core.envelope import Envelope, EnvelopeError
 from autofork.core.matrix import build_matrix
+from autofork.core.matrix_import import format_error_report, load_matrix_file
 from autofork.core.recommend import recommend
 from autofork.core.strain import TargetError
 
@@ -17,6 +20,12 @@ from autofork.core.strain import TargetError
 class IterationWorker(QObject):
     progress = Signal(int, str)
     matrix_ready = Signal(object)
+    # A parsed file the engineer has not yet accepted: carries the ImportResult
+    # to the preview dialog. Parsing must not touch this worker's state — a
+    # cancelled preview keeps the active matrix and model.
+    import_ready = Signal(object)
+    # An accepted import: the matrix and envelope are now this worker's state.
+    matrix_adopted = Signal(object)
     predicted = Signal(object)
     failed = Signal(str, str)
 
@@ -44,6 +53,29 @@ class IterationWorker(QObject):
             self.failed.emit(str(exc), exc.field)
         except Exception as exc:  # noqa: BLE001 - report, never crash the UI
             self.failed.emit(str(exc), "")
+
+    @Slot(str)
+    def import_matrix(self, path: str) -> None:
+        """Parse a CSV/XLSX file off-thread. Adoption is a separate step."""
+        try:
+            self.progress.emit(10, "Reading file…")
+            result = load_matrix_file(Path(path))
+            if result.errors:
+                self.failed.emit(format_error_report(result.issues), "")
+                return
+            self.progress.emit(100, "File parsed")
+            self.import_ready.emit(result)
+        except Exception as exc:  # noqa: BLE001 - report, never crash the UI
+            self.failed.emit(str(exc), "")
+
+    @Slot(object, object)
+    def adopt_matrix(self, df, envelope: Envelope) -> None:
+        """Make an accepted import this worker's matrix, like a fresh sweep."""
+        self._matrix = df
+        self._envelope = envelope
+        self._model = None
+        self._diagnostics = None
+        self.matrix_adopted.emit(df)
 
     @Slot(object)
     def set_model(self, model) -> None:

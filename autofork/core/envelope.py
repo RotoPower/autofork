@@ -15,6 +15,17 @@ class EnvelopeError(ValueError):
         self.field = field
 
 
+def parse_envelope_value(text: str, field: str) -> float:
+    """Parse one envelope form field, naming the field on failure (NFR-4)."""
+    text = text.strip()
+    if not text:
+        raise EnvelopeError(field, f"{field} must not be empty")
+    try:
+        return float(text)
+    except ValueError:
+        raise EnvelopeError(field, f"{field} must be a number") from None
+
+
 @dataclass(frozen=True)
 class Envelope:
     angle_min: float

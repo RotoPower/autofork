@@ -26,12 +26,21 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from autofork.core.envelope import Envelope, EnvelopeError, LOW_ROW_ADVISORY
+from autofork.core.envelope import (
+    Envelope,
+    EnvelopeError,
+    LOW_ROW_ADVISORY,
+    parse_envelope_value,
+)
 from autofork.core.matrix import MATRIX_COLUMNS
 from autofork.core.strain import TargetError, validate_target
 from autofork.data.run_store import RunStore
 from autofork.ui.theme import BADGE_STATES, COLORS
 from autofork.ui.widgets.fork_rig_3d import ForkRigDialog
+from autofork.ui.widgets.import_preview_dialog import (
+    ENV_FIELDS,
+    ImportPreviewDialog,
+)
 from autofork.ui.widgets.metric_card import MetricCard
 from autofork.ui.widgets.training_report_dialog import TrainingReportDialog
 from autofork.ui.widgets.training_studio.dialog import TrainingStudioDialog
@@ -73,6 +82,8 @@ def _step_badge(number: str) -> QLabel:
 class MainWindow(QMainWindow):
     # Signals to invoke worker slots on its own thread (queued).
     request_generate = Signal(object, object, int)
+    request_import = Signal(str)
+    request_adopt = Signal(object, object)
     request_predict = Signal(object)
 
     def __init__(self, run_root: Path) -> None:
@@ -86,6 +97,8 @@ class MainWindow(QMainWindow):
         self.current_run_id: str | None = None
         self.seed = 42
         self._pending_target: list = []
+        # (ImportResult, Envelope) between preview accept and worker adoption.
+        self._pending_import: tuple | None = None
         self.report_dialog = TrainingReportDialog(self)
         self.rig_dialog = ForkRigDialog(self)
         self.rig = self.rig_dialog.rig
@@ -363,12 +376,17 @@ class MainWindow(QMainWindow):
         export_l = QHBoxLayout(export_bar)
         export_l.setContentsMargins(0, 0, 0, 0)
         export_l.setSpacing(8)
+        # Import stays enabled from app start (and across Reset): unlike the
+        # export buttons it is how the FIRST matrix can arrive.
+        self.btn_import = QPushButton("Import…")
+        self.btn_import.clicked.connect(self._on_import)
         self.btn_export_csv = QPushButton("Export CSV")
         self.btn_export_xlsx = QPushButton("Export Excel")
         self.btn_export_csv.setEnabled(False)
         self.btn_export_xlsx.setEnabled(False)
         self.btn_export_csv.clicked.connect(self._on_export_csv)
         self.btn_export_xlsx.clicked.connect(self._on_export_xlsx)
+        export_l.addWidget(self.btn_import)
         export_l.addWidget(self.btn_export_csv)
         export_l.addWidget(self.btn_export_xlsx)
         matrix_panel, matrix_l = _panel("Matrix", trailing=export_bar)
@@ -420,9 +438,13 @@ class MainWindow(QMainWindow):
         self.worker.moveToThread(self.thread)
 
         self.request_generate.connect(self.worker.generate_matrix)
+        self.request_import.connect(self.worker.import_matrix)
+        self.request_adopt.connect(self.worker.adopt_matrix)
         self.request_predict.connect(self.worker.predict)
 
         self.worker.matrix_ready.connect(self._on_matrix_ready)
+        self.worker.import_ready.connect(self._on_import_ready)
+        self.worker.matrix_adopted.connect(self._on_matrix_adopted)
         self.worker.predicted.connect(self._on_predicted)
         self.worker.failed.connect(self._on_failed)
         self.worker.progress.connect(self._on_progress)
@@ -432,13 +454,7 @@ class MainWindow(QMainWindow):
     # ---- input parsing ---------------------------------------------------
     @staticmethod
     def _parse_float(text: str, field: str) -> float:
-        text = text.strip()
-        if not text:
-            raise EnvelopeError(field, f"{field} must not be empty")
-        try:
-            return float(text)
-        except ValueError:
-            raise EnvelopeError(field, f"{field} must be a number")
+        return parse_envelope_value(text, field)
 
     def _read_envelope(self) -> Envelope:
         def val(name: str) -> float:
@@ -524,6 +540,16 @@ class MainWindow(QMainWindow):
         self.studio.raise_()
         self.studio.activateWindow()
 
+    def _on_import(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Import matrix", str(Path.home() / "Documents"),
+            "Matrix files (*.csv *.xlsx)",
+        )
+        if not path:
+            return
+        self._set_busy("Reading file…")
+        self.request_import.emit(path)
+
     def _on_predict(self) -> None:
         try:
             target = self._read_target()
@@ -570,28 +596,25 @@ class MainWindow(QMainWindow):
         self.report_dialog.activateWindow()
 
     # ---- worker signal handlers -----------------------------------------
-    def _on_matrix_ready(self, df) -> None:
-        self._populate_table(df)
+    def _register_run(self, df, env: Envelope, target: list,
+                      source: dict | None) -> tuple[str, str]:
+        """Create the run folder for an active matrix. Returns (run_id, stamp)."""
         created = datetime.now()
         now = created.isoformat(timespec="seconds")
         run_id = self.store.make_run_id(now, uuid.uuid4().hex[:6])
-        # The rig gets the envelope read here, for this matrix — never the form
-        # at render time, which the engineer may have edited since Generate.
-        env = self._read_envelope()
         self.rig.set_envelope(env)
         self.store.create_run(
             run_id,
             {"angle": [env.angle_min, env.angle_max, env.angle_inc],
              "load": [env.load_min, env.load_max, env.load_inc]},
-            self._pending_target, self.seed, df,
+            target, self.seed, df, source=source,
         )
         self.current_run_id = run_id
         # English date display; the raw run id stays available in the tooltip.
-        stamp = created.strftime("%b %d, %Y %H:%M:%S")
-        suffix = run_id.rsplit("_", 1)[-1]
-        self.matrix_subtitle.setText(f"{len(df)} rows · training set · {stamp} · run {suffix}")
-        self.matrix_subtitle.setToolTip(f"Run folder: {run_id}")
-        self._end_busy(f"Matrix ready ({len(df)} rows)")
+        return run_id, created.strftime("%b %d, %Y %H:%M:%S")
+
+    def _enable_matrix_actions(self, df) -> None:
+        """The shared tail of both matrix paths (generated and imported)."""
         self.btn_train.setEnabled(True)
         # A new matrix invalidates the previous run's attempts.
         self.studio.set_matrix(df, self.seed)
@@ -601,6 +624,55 @@ class MainWindow(QMainWindow):
         self.btn_export_xlsx.setEnabled(True)
         self.btn_rig.setEnabled(True)
         self._refresh_step_badges()
+
+    def _on_matrix_ready(self, df) -> None:
+        self._populate_table(df)
+        # The rig gets the envelope read here, for this matrix — never the form
+        # at render time, which the engineer may have edited since Generate.
+        env = self._read_envelope()
+        run_id, stamp = self._register_run(df, env, self._pending_target, None)
+        suffix = run_id.rsplit("_", 1)[-1]
+        self.matrix_subtitle.setText(f"{len(df)} rows · training set · {stamp} · run {suffix}")
+        self.matrix_subtitle.setToolTip(f"Run folder: {run_id}")
+        self._end_busy(f"Matrix ready ({len(df)} rows)")
+        self._enable_matrix_actions(df)
+
+    def _on_import_ready(self, result) -> None:
+        """A parsed file arrived; nothing is adopted until the preview accepts."""
+        self._end_busy("File parsed")
+        dialog = ImportPreviewDialog(result, self)
+        if dialog.exec() == ImportPreviewDialog.Accepted:
+            env = dialog.envelope()
+            self._pending_import = (result, env)
+            self._set_busy("Adopting matrix…")
+            self.request_adopt.emit(result.df, env)
+        else:
+            self._set_status("Import cancelled")
+
+    def _on_matrix_adopted(self, df) -> None:
+        result, env = self._pending_import
+        self._pending_import = None
+        # The main form shows the accepted (possibly corrected) envelope, so
+        # _read_envelope(), the row estimate and the rig stay consistent.
+        for field in ENV_FIELDS:
+            self.env_inputs[field].setText(f"{getattr(env, field):g}")
+        self._populate_table(df)
+        # Import needs no target (nothing is generated from it); Predict
+        # re-validates the form at click time. Store it only if it is valid.
+        try:
+            target = self._read_target()
+            validate_target(target)
+        except TargetError:
+            target = []
+        self.seed = self._read_seed()
+        run_id, _stamp = self._register_run(
+            df, env, target, {"kind": "imported", "file": result.filename})
+        suffix = run_id.rsplit("_", 1)[-1]
+        self.matrix_subtitle.setText(
+            f"{len(df)} rows · imported · {result.filename} · run {suffix}")
+        self.matrix_subtitle.setToolTip(f"Run folder: {run_id}")
+        self._end_busy(f"Matrix imported ({len(df)} rows)")
+        self._enable_matrix_actions(df)
 
     def _on_model_accepted(self, outcome) -> None:
         """Adopt the Studio's model: fill the cards, persist, enable Predict."""
@@ -696,6 +768,7 @@ class MainWindow(QMainWindow):
 
     def _set_busy(self, message: str) -> None:
         self.btn_generate.setEnabled(False)
+        self.btn_import.setEnabled(False)
         self.btn_train.setEnabled(False)
         self.btn_predict.setEnabled(False)
         self.progress_bar.setValue(5)
@@ -703,6 +776,7 @@ class MainWindow(QMainWindow):
 
     def _end_busy(self, message: str) -> None:
         self.btn_generate.setEnabled(True)
+        self.btn_import.setEnabled(True)
         self.btn_train.setEnabled(self.worker.matrix is not None)
         self.progress_bar.setValue(100)
         self._set_status(message)

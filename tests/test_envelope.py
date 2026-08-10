@@ -1,7 +1,7 @@
 import math
 
 import pytest
-from autofork.core.envelope import Envelope, EnvelopeError, LOW_ROW_ADVISORY
+from autofork.core.envelope import Envelope, EnvelopeError, parse_envelope_value, LOW_ROW_ADVISORY
 
 
 def make(**kw):
@@ -84,3 +84,20 @@ def test_contains():
     env = make()
     assert env.contains(60, 40) is True
     assert env.contains(200, 40) is False
+
+
+def test_parse_envelope_value_accepts_a_number():
+    assert parse_envelope_value(" 12.5 ", "angle_min") == 12.5
+
+
+def test_parse_envelope_value_rejects_empty_with_field():
+    with pytest.raises(EnvelopeError) as exc:
+        parse_envelope_value("   ", "load_max")
+    assert exc.value.field == "load_max"
+
+
+def test_parse_envelope_value_rejects_text_with_field():
+    with pytest.raises(EnvelopeError) as exc:
+        parse_envelope_value("abc", "load_max")
+    assert exc.value.field == "load_max"
+    assert "load_max" in str(exc.value)

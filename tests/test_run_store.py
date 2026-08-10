@@ -43,6 +43,23 @@ def test_create_run_writes_matrix_and_meta(tmp_path):
     assert meta["matrix_rows"] == 2
 
 
+def test_create_run_records_generated_source_by_default(tmp_path):
+    store = RunStore(tmp_path)
+    store.create_run("r1", {}, [1.0] * 10, 42, matrix())
+    meta = json.loads((tmp_path / "r1" / "run_meta.json").read_text())
+    assert meta["source"] == {"kind": "generated"}
+
+
+def test_create_run_records_an_imported_source(tmp_path):
+    store = RunStore(tmp_path)
+    store.create_run(
+        "r1", {}, [1.0] * 10, 42, matrix(),
+        source={"kind": "imported", "file": "bench_sweep.xlsx"},
+    )
+    meta = json.loads((tmp_path / "r1" / "run_meta.json").read_text())
+    assert meta["source"] == {"kind": "imported", "file": "bench_sweep.xlsx"}
+
+
 def test_save_training_updates_meta_and_artifacts(tmp_path):
     store = RunStore(tmp_path)
     run_id = "run1"
