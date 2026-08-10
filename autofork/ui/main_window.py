@@ -31,7 +31,7 @@ from autofork.core.matrix import MATRIX_COLUMNS
 from autofork.core.strain import TargetError, validate_target
 from autofork.data.run_store import RunStore
 from autofork.ui.theme import BADGE_STATES, COLORS
-from autofork.ui.widgets.matrix_cloud_3d import MatrixCloudDialog
+from autofork.ui.widgets.fork_rig_3d import ForkRigDialog
 from autofork.ui.widgets.metric_card import MetricCard
 from autofork.ui.widgets.training_report_dialog import TrainingReportDialog
 from autofork.ui.widgets.training_studio.dialog import TrainingStudioDialog
@@ -87,8 +87,8 @@ class MainWindow(QMainWindow):
         self.seed = 42
         self._pending_target: list = []
         self.report_dialog = TrainingReportDialog(self)
-        self.cloud_dialog = MatrixCloudDialog(self)
-        self.cloud = self.cloud_dialog.cloud
+        self.rig_dialog = ForkRigDialog(self)
+        self.rig = self.rig_dialog.rig
         self.studio = TrainingStudioDialog(self)
         self.studio.model_accepted.connect(self._on_model_accepted)
 
@@ -333,7 +333,7 @@ class MainWindow(QMainWindow):
         hero_l.addWidget(self.hero_status)
 
         # --- 3D visualization card — sibling of the hero; the
-        # cloud itself lives in a separate window, opened from this card.
+        # rig itself lives in a separate window, opened from this card.
         viz_card = QFrame()
         viz_card.setObjectName("Hero")
         viz_l = QVBoxLayout(viz_card)
@@ -341,16 +341,16 @@ class MainWindow(QMainWindow):
         viz_l.setSpacing(2)
         viz_eyebrow = QLabel("3D VISUALIZATION")
         viz_eyebrow.setObjectName("HeroEyebrow")
-        viz_caption = QLabel("Matrix cloud · angle × load × strain")
+        viz_caption = QLabel("Front fork rig · pose at recommendation")
         viz_caption.setObjectName("HeroCaption")
         viz_l.addWidget(viz_eyebrow)
         viz_l.addWidget(viz_caption)
         viz_l.addStretch(1)
-        self.btn_cloud = QPushButton("Open 3D Cloud →")
-        self.btn_cloud.setObjectName("HeroButton")
-        self.btn_cloud.setEnabled(False)  # needs a generated matrix
-        self.btn_cloud.clicked.connect(self._on_open_cloud)
-        viz_l.addWidget(self.btn_cloud)
+        self.btn_rig = QPushButton("Open 3D Fork →")
+        self.btn_rig.setObjectName("HeroButton")
+        self.btn_rig.setEnabled(False)  # needs a generated matrix
+        self.btn_rig.clicked.connect(self._on_open_rig)
+        viz_l.addWidget(self.btn_rig)
 
         top_row = QHBoxLayout()
         top_row.setSpacing(16)
@@ -536,11 +536,11 @@ class MainWindow(QMainWindow):
 
     def _on_reset(self) -> None:
         self.table.setRowCount(0)
-        self.cloud.clear()
-        self.cloud_dialog.close()
+        self.rig.clear()
+        self.rig_dialog.close()
         self.studio.reset()
         self.studio.close()
-        self.btn_cloud.setEnabled(False)
+        self.btn_rig.setEnabled(False)
         self.current_run_id = None
         self.hero_angle_value.setText("—")
         self.hero_load_value.setText("—")
@@ -559,10 +559,10 @@ class MainWindow(QMainWindow):
         self.progress_bar.setValue(0)
         self._refresh_step_badges()
 
-    def _on_open_cloud(self) -> None:
-        self.cloud_dialog.show()
-        self.cloud_dialog.raise_()
-        self.cloud_dialog.activateWindow()
+    def _on_open_rig(self) -> None:
+        self.rig_dialog.show()
+        self.rig_dialog.raise_()
+        self.rig_dialog.activateWindow()
 
     def _on_open_report(self) -> None:
         self.report_dialog.show()
@@ -572,11 +572,13 @@ class MainWindow(QMainWindow):
     # ---- worker signal handlers -----------------------------------------
     def _on_matrix_ready(self, df) -> None:
         self._populate_table(df)
-        self.cloud.set_matrix(df)
         created = datetime.now()
         now = created.isoformat(timespec="seconds")
         run_id = self.store.make_run_id(now, uuid.uuid4().hex[:6])
+        # The rig gets the envelope read here, for this matrix — never the form
+        # at render time, which the engineer may have edited since Generate.
         env = self._read_envelope()
+        self.rig.set_envelope(env)
         self.store.create_run(
             run_id,
             {"angle": [env.angle_min, env.angle_max, env.angle_inc],
@@ -597,7 +599,7 @@ class MainWindow(QMainWindow):
         self.btn_predict.setEnabled(False)
         self.btn_export_csv.setEnabled(True)
         self.btn_export_xlsx.setEnabled(True)
-        self.btn_cloud.setEnabled(True)
+        self.btn_rig.setEnabled(True)
         self._refresh_step_badges()
 
     def _on_model_accepted(self, outcome) -> None:
@@ -636,7 +638,7 @@ class MainWindow(QMainWindow):
             if rec.in_envelope else "⚠ Snapped to envelope"
         )
         self.hero_status.setVisible(True)
-        self.cloud.set_recommendation(rec, self._pending_target)
+        self.rig.set_recommendation(rec)
         if self.current_run_id:
             self.store.save_recommendation(self.current_run_id, rec)
         self._end_busy("Recommendation ready")

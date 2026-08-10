@@ -18,40 +18,40 @@ def _demo_matrix(n=6):
     return pd.DataFrame(rows, columns=MATRIX_COLUMNS)
 
 
-def test_cloud_window_closed_by_default_and_opens_on_button(qtbot, tmp_path):
+def test_rig_window_closed_by_default_and_opens_on_button(qtbot, tmp_path):
     w = MainWindow(tmp_path)
     qtbot.addWidget(w)
     try:
-        assert w.cloud_dialog.isVisible() is False
-        assert w.btn_cloud.isEnabled() is False  # no matrix yet
+        assert w.rig_dialog.isVisible() is False
+        assert w.btn_rig.isEnabled() is False  # no matrix yet
         w._pending_target = [float(k) for k in range(10)]
         w._on_matrix_ready(_demo_matrix(6))
-        assert w.btn_cloud.isEnabled() is True
-        w.btn_cloud.click()
-        assert w.cloud_dialog.isVisible() is True
+        assert w.btn_rig.isEnabled() is True
+        w.btn_rig.click()
+        assert w.rig_dialog.isVisible() is True
     finally:
-        w.cloud_dialog.close()
+        w.rig_dialog.close()
         w.close()
 
 
-def test_cloud_receives_matrix_and_recommendation(qtbot, tmp_path):
+def test_rig_receives_envelope_and_recommendation(qtbot, tmp_path):
     w = MainWindow(tmp_path)
     qtbot.addWidget(w)
     try:
         w._pending_target = [float(k) for k in range(10)]
         w._on_matrix_ready(_demo_matrix(6))
-        assert w.cloud._df is not None
+        assert w.rig._env is not None  # the envelope, not the DataFrame
         rec = Recommendation(angle=70.0, load=40.0, raw_angle=70.0, raw_load=40.0, in_envelope=True)
         w._on_predicted(rec)
-        assert w.cloud._rec is rec
-        w._on_open_cloud()
-        assert w.cloud_dialog.isVisible() is True
+        assert w.rig._rec is rec
+        w._on_open_rig()
+        assert w.rig_dialog.isVisible() is True
         w._on_reset()
-        assert w.cloud._df is None
-        assert w.cloud_dialog.isVisible() is False
-        assert w.btn_cloud.isEnabled() is False
+        assert w.rig._env is None
+        assert w.rig_dialog.isVisible() is False
+        assert w.btn_rig.isEnabled() is False
     finally:
-        w.cloud_dialog.close()
+        w.rig_dialog.close()
         w.close()
 
 
@@ -95,7 +95,7 @@ def test_no_window_shows_spec_jargon(qtbot, tmp_path):
         window,
         window.studio,
         window.report_dialog,
-        window.cloud_dialog,
+        window.rig_dialog,
         SearchResultsDialog(),
     ]
     for w in windows[1:]:

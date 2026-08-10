@@ -510,7 +510,7 @@ class TrainingStudioDialog(QDialog):
     def _show_results(self) -> None:
         """Open the detail window, building it on first use.
 
-        Lazily, and reused thereafter -- the same shape as `MatrixCloudDialog`
+        Lazily, and reused thereafter -- the same shape as `ForkRigDialog`
         and `TrainingReportDialog`. A Studio the engineer never searches with
         never pays for the table.
         """

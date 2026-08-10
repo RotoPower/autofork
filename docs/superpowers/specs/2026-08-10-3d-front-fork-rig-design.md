@@ -64,7 +64,11 @@ which is also exactly the neutral state before Predict. Guard: `load_max <= 0`
 
 **Annotations** (what makes the pose readable as numbers, not a guess): a red
 dashed horizontal reference line through the pivot, an α arc with label
-`α = 32.5°`, and a `42.0 kN` label attached to the actuator.
+`α = 32.5°`, and a `42.0 kN` label just past the rod tip **along the arm
+axis** — beyond the tip is free space at every α, where a perpendicular offset
+collides with the barrel once the arm steepens. Annotations live on a plane in
+front of the machine (y = −0.6): inside the body's y-extent the depth sort
+buries the arc behind the nearest faces.
 
 **Camera:** preset combo replacing the SG-channel combo — `Isometric` (default,
 elev 18°, azim −60°), `Side (α view)` reproducing the reference image exactly
@@ -94,9 +98,12 @@ Layered so geometry is testable without rendering:
   `clear()`, `render_if_needed()`. Camera preset combo. Annotations drawn in
   `_render`. Deferred-render pattern kept: `_render` is a no-op unless
   `isVisible()` and an envelope is stored.
-- **`ForkRigDialog(QDialog)`** — title "AutoFork — 3D Front Fork", PLACEHOLDER
-  badge kept (the pose derives from the recommendation, and the recommendation
-  is placeholder per R1), subtitle updated. `showEvent` → `render_if_needed()`.
+- **`ForkRigDialog(QDialog)`** — title "AutoFork — 3D Front Fork".
+  `showEvent` → `render_if_needed()`. *(Amended during implementation:* this
+  design originally kept the PLACEHOLDER badge and a spec-reference subtitle;
+  the same-day UI copy cleanup — `2026-08-10-ui-copy-cleanup-design.md`,
+  approved while this was being built — removed that vocabulary from every
+  window, so the dialog carries neither.*)*
 
 ### Widget states
 
@@ -143,8 +150,6 @@ camera preset   ──> _render (view angles only)
   simply stores; render waits for the envelope.
 - **α outside 0–90°** — the rotation handles any angle; the arc label just
   reports it. No clamp: the envelope validated the range already (NFR-4).
-- **PLACEHOLDER** — badge and subtitle stay; the pose is derived from a
-  placeholder recommendation.
 
 ## Testing
 

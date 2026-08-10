@@ -15,7 +15,8 @@ Polish pass (2026-07-25): per-field input validation incl. non-finite rejection
 See `docs/superpowers/specs/2026-07-25-input-robustness-and-placeholder-ux-design.md`.
 
 3D matrix cloud (2026-07-25): matplotlib Axes3D view (angle × load × chosen strain
-channel) with the recommendation highlighted — PRD §10 row A / M6. Lives in its own
+channel) with the recommendation highlighted — PRD §10 row A / M6
+(**replaced 2026-08-10** by the 3D front fork rig, see below). Lived in its own
 non-modal window (`MatrixCloudDialog`), opened via the "3D Cloud →" button on the
 recommendation hero (enabled once a matrix exists). Row B (PyVista fork mesh) remains
 deferred (no CAD asset). See `docs/superpowers/specs/2026-07-25-3d-matrix-cloud-design.md`.
@@ -598,6 +599,38 @@ walks every `QLabel` of all five windows against
 `PLACEHOLDER|PRD|NFR|· F[1-4]`, so a relapse is caught wherever it lands. See
 `docs/superpowers/specs/2026-08-10-ui-copy-cleanup-design.md`.
 
+The 3D window shows the machine, not the data (2026-08-10): the matrix cloud
+scatter is **replaced** by a schematic of the rig itself posed at the
+recommendation — the fork/actuator arm rotated to α against a dashed reference
+line, the actuator rod extended with load. `fork_rig_3d.py` supersedes
+`matrix_cloud_3d.py` (deleted, not aliased; `rig`/`rig_dialog`/`btn_rig`
+replace the `cloud` attributes). The scene is parametric boxes and cylinders —
+no CAD asset, no new dependency — and `build_rig(alpha_deg, stroke_frac)` is
+the seam a real mesh would replace. The widget consumes the **envelope and the
+recommendation, never the matrix**: `_on_matrix_ready` pushes the same
+`_read_envelope()` it stores with the run, because reading the form at render
+time would pose the rig for edits made after Generate. Before Predict it shows
+α = `angle_min` at stroke 0 with a "Run Predict" note; after, the **snapped**
+`rec.angle` ("set the machine like this", so the settable value).
+
+Three load-bearing details. **Stroke maps `rec.load` over `0..load_max`**, not
+min..max — mapped from min, a recommendation at exactly `load_min` would show
+an unloaded machine; `load_max <= 0` (single load level 0) guards to 0. Stroke
+is displacement, not force, on a real bench, so the `kN` text label beside the
+actuator is what keeps the rod length from being read as a displacement value —
+do not drop it. And the pose tests measure the **mean of a part's vertices**:
+every moving part is symmetric about the arm axis (cylinder rings, centred cap
+fans, axis-centred boxes), so the vertex mean sits *on* the axis and its
+`atan2` back to `PIVOT` equals α exactly — asymmetric geometry added to a
+moving part breaks those tests by design, not by accident. Fork reach equals
+the pivot height, so a 90° pose grazes the bed instead of stabbing through it.
+**Accepted cost:** matplotlib's painter's algorithm depth-sorts per polygon and
+can mis-order faces where solids meet at some view angles; camera presets
+(Isometric / "Side (α view)" — the reference photo — / Top) replace the SG
+channel combo, and `set_box_aspect` from the geometry extents is what keeps α
+visually true. See
+`docs/superpowers/specs/2026-08-10-3d-front-fork-rig-design.md`.
+
 ## What AutoFork Is
 
 Desktop **analysis and recommendation** app (PySide6) for a front-fork durability
@@ -655,7 +688,7 @@ autofork/
 ├── ui/
 │   ├── theme.py         # DESIGN.md tokens → global QSS + matplotlib rc + BADGE_STATES
 │   ├── widgets/
-│   │   ├── matrix_cloud_3d.py        # PRD §10/M6: 3D angle×load×strain cloud + its pop-out window
+│   │   ├── fork_rig_3d.py            # PRD §10/M6: 3D rig posed at the recommendation + its pop-out window
 │   │   ├── metric_card.py            # training-summary metric tile (R²/MAE)
 │   │   ├── training_charts.py        # matplotlib FigureCanvasQTAgg diagnostics
 │   │   ├── training_report_dialog.py # pop-out training report (charts + metrics)
