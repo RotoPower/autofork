@@ -1,16 +1,22 @@
-"""QApplication bootstrap: apply global QSS, open MainWindow."""
+"""QApplication bootstrap: apply global QSS + app icon, open MainWindow."""
 from __future__ import annotations
 
+import ctypes
+import sys
 from pathlib import Path
 
 from autofork.import_bootstrap import preload_science_dependencies
 
 preload_science_dependencies()
 
+from PySide6.QtGui import QIcon  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from autofork.ui.main_window import MainWindow  # noqa: E402
 from autofork.ui.theme import build_qss  # noqa: E402
+
+APP_USER_MODEL_ID = "Rotopower.AutoFork"
+ICON_PATH = Path(__file__).resolve().parent / "assets" / "autofork.ico"
 
 
 def default_run_root() -> Path:
@@ -19,9 +25,21 @@ def default_run_root() -> Path:
     return project_root / "runs"
 
 
+def apply_app_icon(app: QApplication) -> None:
+    """Put the Rotopower mark on every top-level window.
+
+    The explicit AppUserModelID must be set before any window exists, or the
+    Windows taskbar groups the app under python.exe and shows Python's icon.
+    """
+    if sys.platform == "win32":
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_USER_MODEL_ID)
+    app.setWindowIcon(QIcon(str(ICON_PATH)))
+
+
 def run() -> int:
     app = QApplication([])
     app.setStyleSheet(build_qss())
+    apply_app_icon(app)
     window = MainWindow(default_run_root())
     window.showMaximized()
     return app.exec()

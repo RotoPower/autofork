@@ -660,6 +660,19 @@ its own form at click time. `parse_envelope_value` moved into
 one implementation. See
 `docs/superpowers/specs/2026-08-10-matrix-import-design.md`.
 
+App icon (2026-08-10): the app carries the Rotopower helmet+gear mark —
+`autofork/assets/autofork.ico` (16–256 px, built from `assets/logo.png`, the
+original supplied logo). `apply_app_icon()` in `app.py` sets it once on the
+`QApplication`, so every top-level window inherits it, and first calls
+`SetCurrentProcessExplicitAppUserModelID("Rotopower.AutoFork")` — before any
+window exists, or the Windows taskbar groups the app under python.exe and
+shows Python's icon. The logo's white was keyed to alpha by **luminance, not
+flood fill**, so antialiased edges carry partial transparency (no white
+fringe on dark taskbars) and every white region — including the enclosed ring
+around the gear's centre — reads as negative space. If the mark ever changes,
+rebuild the .ico the same way: key white to alpha, crop to content, pad ~7%,
+render 256/128/64/48/32/24/16 with LANCZOS.
+
 ## What AutoFork Is
 
 Desktop **analysis and recommendation** app (PySide6) for a front-fork durability
