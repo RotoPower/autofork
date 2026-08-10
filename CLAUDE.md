@@ -666,12 +666,17 @@ original supplied logo). `apply_app_icon()` in `app.py` sets it once on the
 `QApplication`, so every top-level window inherits it, and first calls
 `SetCurrentProcessExplicitAppUserModelID("Rotopower.AutoFork")` — before any
 window exists, or the Windows taskbar groups the app under python.exe and
-shows Python's icon. The logo's white was keyed to alpha by **luminance, not
-flood fill**, so antialiased edges carry partial transparency (no white
-fringe on dark taskbars) and every white region — including the enclosed ring
-around the gear's centre — reads as negative space. If the mark ever changes,
-rebuild the .ico the same way: key white to alpha, crop to content, pad ~7%,
-render 256/128/64/48/32/24/16 with LANCZOS.
+shows Python's icon.
+
+**The .ico is a faithful resize of the supplied logo and nothing else**
+(user's explicit instruction, 2026-08-11: "jangan diganti apapun"). Rebuild it
+by resizing `logo.png` to 256/128/64/48/32/24/16 with LANCZOS — no alpha
+keying, no crop to content, no re-padding. The first version did all three:
+it keyed the white to alpha by luminance, cropped to the mark and padded ~7%,
+which read as a cleaner taskbar icon but was **not the mark as supplied**.
+The consequences of shipping it as-is are accepted, not overlooked: the white
+background shows as a white tile on a dark taskbar, and the logo's own
+generous margins leave the mark about half the tile, so it is small at 16 px.
 
 **The icon must be sent twice** (`refresh_taskbar_icon`, 1.2 s after the window
 shows). Setting it once is correct at the Win32 level and still loses: the
