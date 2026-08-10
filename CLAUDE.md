@@ -673,6 +673,21 @@ around the gear's centre — reads as negative space. If the mark ever changes,
 rebuild the .ico the same way: key white to alpha, crop to content, pad ~7%,
 render 256/128/64/48/32/24/16 with LANCZOS.
 
+**The icon must be sent twice** (`refresh_taskbar_icon`, 1.2 s after the window
+shows). Setting it once is correct at the Win32 level and still loses: the
+window reports the mark to `WM_GETICON` while the taskbar button draws the
+generic Windows application icon, and it never recovers. The cause is **startup
+duration, not anything imported** — bisected to a single variable by taking a
+working app and adding `time.sleep(6)` before the first window, which
+reproduces it exactly (a run importing `hyperparams` + `tuning` + `theme`
+together stays correct; AutoFork's own ~5 s of torch/sklearn/matplotlib imports
+is enough to fail). Windows settles the button on a placeholder when the first
+window arrives that late and does not re-read the window icon; a second
+assignment after the button exists replaces it. Verified end-to-end through
+both `pythonw -m autofork` and `poetry run autofork`. Dropping the
+AppUserModelID is not the alternative — without it the taskbar shows the
+Python file icon regardless of timing.
+
 ## What AutoFork Is
 
 Desktop **analysis and recommendation** app (PySide6) for a front-fork durability
