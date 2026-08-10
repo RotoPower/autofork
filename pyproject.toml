@@ -30,6 +30,9 @@ pytest-qt = "^4.4"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = [
+    "slow: long-compute test (full model fits, real searches); excluded unless --runslow",
+]
 
 [build-system]
 requires = ["poetry-core>=2.0.0"]

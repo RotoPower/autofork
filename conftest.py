@@ -5,6 +5,10 @@ order-sensitive dependency setup as ``python -m autofork``. PySide6's Shiboken
 signature hook otherwise crashes when pandas/dateutil later imports the
 synthetic ``six.moves`` module.
 """
+import os
+
+import pytest
+
 from autofork.import_bootstrap import preload_science_dependencies
 
 preload_science_dependencies()
@@ -14,3 +18,32 @@ import matplotlib  # noqa: E402
 
 matplotlib.use("QtAgg")
 import matplotlib.backends.backend_qtagg  # noqa: F401,E402
+
+# Under xdist, N workers x torch's default BLAS threads oversubscribes every
+# core and makes the parallel run slower than the serial one. A plain run
+# keeps torch's own defaults.
+if os.environ.get("PYTEST_XDIST_WORKER"):
+    import torch
+
+    torch.set_num_threads(1)
+
+
+def pytest_addoption(parser):
+    parser.addoption(
+        "--runslow", action="store_true", default=False,
+        help="also run tests marked slow (full model fits, real searches)",
+    )
+
+
+def pytest_collection_modifyitems(config, items):
+    """`pytest` is the daily loop; `pytest --runslow` is the full verification.
+
+    A plain-`pytest` pass is NOT a full-suite green — the skipped tests show
+    as `s` with this reason so the gap stays visible.
+    """
+    if config.getoption("--runslow"):
+        return
+    skip_slow = pytest.mark.skip(reason="need --runslow")
+    for item in items:
+        if "slow" in item.keywords:
+            item.add_marker(skip_slow)
