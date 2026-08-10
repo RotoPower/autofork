@@ -142,18 +142,9 @@ class SearchResultsDialog(QDialog):
         layout.setContentsMargins(20, 20, 20, 20)
         layout.setSpacing(12)
 
-        header = QHBoxLayout()
         title = QLabel("SEARCH RESULTS")
         title.setObjectName("Eyebrow")
-        header.addWidget(title)
-        header.addStretch(1)
-        badge = QLabel("PLACEHOLDER")
-        badge.setStyleSheet(
-            "color:#92400E; background:#FEF3C7; border:1px solid #FCD34D;"
-            " border-radius:999px; padding:2px 8px; font-weight:600; font-size:10px;"
-        )
-        header.addWidget(badge)
-        layout.addLayout(header)
+        layout.addWidget(title)
 
         self.space_label = QLabel("")
         self.space_label.setObjectName("Eyebrow")

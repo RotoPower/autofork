@@ -1,3 +1,5 @@
+import re
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -7,6 +9,8 @@ from autofork.core.recommend import Recommendation
 from autofork.ui.main_window import MainWindow
 from autofork.ui.widgets.metric_card import MetricCard
 from autofork.ui.widgets.training_charts import TrainingCharts
+from autofork.ui.widgets.training_studio.search_results import SearchResultsDialog
+from PySide6.QtWidgets import QLabel
 
 
 def _demo_matrix(n=6):
@@ -71,29 +75,42 @@ def test_studio_button_is_gated_on_a_matrix(qtbot, tmp_path):
         window.close()
 
 
-def test_placeholder_banner_no_longer_calls_the_strain_random(qtbot, tmp_path):
-    """Phase A replaced the uniform-random stub with a synthetic rosette."""
-    window = MainWindow(tmp_path)
-    qtbot.addWidget(window)
-    try:
-        assert "random stub" not in window.placeholder_banner.text()
-        assert "synthetic stub" in window.placeholder_banner.text()
-    finally:
-        window.close()
-
-
 def test_metric_card_sets_value(qtbot):
-    card = MetricCard("R² TEST", "0.91", "placeholder")
+    card = MetricCard("R² TEST", "0.91", "°")
     qtbot.addWidget(card)
     card.set_value("0.95")
     assert card.value_label.text() == "0.95"
 
 
-def test_metric_card_placeholder_toggle(qtbot):
-    card = MetricCard("R² TEST", "0.91")
-    qtbot.addWidget(card)
-    card.set_placeholder(True)
-    assert "PLACEHOLDER" in card.caption_label.text().upper()
+# Requirement ids and the PLACEHOLDER warnings were removed from the UI on
+# 2026-08-10. One pattern over every window catches a relapse wherever it lands,
+# not only in the files edited that day.
+JARGON = re.compile(r"PLACEHOLDER|PRD|NFR|· F[1-4]\b")
+
+
+def test_no_window_shows_spec_jargon(qtbot, tmp_path):
+    window = MainWindow(tmp_path)
+    qtbot.addWidget(window)
+    windows = [
+        window,
+        window.studio,
+        window.report_dialog,
+        window.cloud_dialog,
+        SearchResultsDialog(),
+    ]
+    for w in windows[1:]:
+        qtbot.addWidget(w)
+    try:
+        offenders = [
+            (type(w).__name__, label.text())
+            for w in windows
+            for label in w.findChildren(QLabel)
+            if JARGON.search(label.text())
+        ]
+        assert offenders == []
+    finally:
+        for w in reversed(windows):
+            w.close()
 
 
 def test_training_charts_render_and_png(qtbot):

@@ -120,17 +120,7 @@ class MatrixCloudDialog(QDialog):
         title.setObjectName("Eyebrow")
         header.addWidget(title)
         header.addStretch(1)
-        badge = QLabel("PLACEHOLDER")
-        badge.setStyleSheet(
-            "color:#92400E; background:#FEF3C7; border:1px solid #FCD34D;"
-            " border-radius:999px; padding:2px 8px; font-weight:600; font-size:10px;"
-        )
-        header.addWidget(badge)
         layout.addLayout(header)
-
-        sub = QLabel("angle × load × strain channel — strain is a random stub (PRD M5)")
-        sub.setObjectName("Eyebrow")
-        layout.addWidget(sub)
 
         self.cloud = MatrixCloud3D()
         layout.addWidget(self.cloud, 1)

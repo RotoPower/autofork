@@ -23,21 +23,12 @@ class TrainingReportDialog(QDialog):
         layout.setContentsMargins(20, 20, 20, 20)
         layout.setSpacing(14)
 
-        header = QHBoxLayout()
         title = QLabel("TRAINING REPORT")
         title.setObjectName("Eyebrow")
-        header.addWidget(title)
-        header.addStretch(1)
-        badge = QLabel("PLACEHOLDER")
-        badge.setStyleSheet(
-            "color:#92400E; background:#FEF3C7; border:1px solid #FCD34D;"
-            " border-radius:999px; padding:2px 8px; font-weight:600; font-size:10px;"
-        )
-        header.addWidget(badge)
-        layout.addLayout(header)
+        layout.addWidget(title)
 
         cards_row = QHBoxLayout()
-        self.card_r2 = MetricCard("R\u00b2 TEST", "\u2014", "PLACEHOLDER \u2014 no physical meaning")
+        self.card_r2 = MetricCard("R\u00b2 TEST", "\u2014")
         self.card_mae_angle = MetricCard("MAE ANGLE", "\u2014", "\u00b0")
         self.card_mae_load = MetricCard("MAE LOAD", "\u2014", "kN")
         cards_row.addWidget(self.card_r2)
@@ -47,18 +38,6 @@ class TrainingReportDialog(QDialog):
 
         self.charts = TrainingCharts()
         layout.addWidget(self.charts, 1)
-
-        note = QLabel(
-            "These diagnostics describe the placeholder regressor fitted to stub-generated"
-            " strain. They reflect the stub's structure, not the physical bench \u2014 do not"
-            " use them to judge real durability performance."
-        )
-        note.setWordWrap(True)
-        note.setStyleSheet(
-            "color:#92400E; background:#FEF3C7; border:1px solid #FCD34D;"
-            " border-radius:10px; padding:10px 12px; font-size:11px;"
-        )
-        layout.addWidget(note)
 
         close_row = QHBoxLayout()
         close_row.addStretch(1)

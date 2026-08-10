@@ -1,4 +1,4 @@
-"""MainWindow — F1–F4 layout and wiring to the off-thread IterationWorker."""
+"""MainWindow — two-column workspace, wired to the off-thread IterationWorker."""
 from __future__ import annotations
 
 import uuid
@@ -30,7 +30,7 @@ from autofork.core.envelope import Envelope, EnvelopeError, LOW_ROW_ADVISORY
 from autofork.core.matrix import MATRIX_COLUMNS
 from autofork.core.strain import TargetError, validate_target
 from autofork.data.run_store import RunStore
-from autofork.ui.theme import BADGE_STATES, COLORS, amber_style
+from autofork.ui.theme import BADGE_STATES, COLORS
 from autofork.ui.widgets.matrix_cloud_3d import MatrixCloudDialog
 from autofork.ui.widgets.metric_card import MetricCard
 from autofork.ui.widgets.training_report_dialog import TrainingReportDialog
@@ -122,8 +122,8 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(14)
 
-        # --- Target strain panel (F2) — first, feeds the envelope+generate step ---
-        tgt_panel, tgt_l = _panel("Target Strain · F2")
+        # --- Target strain panel — first, feeds the envelope+generate step ---
+        tgt_panel, tgt_l = _panel("Target Strain")
         tgt_grid = QGridLayout()
         tgt_grid.setSpacing(6)
         self.sg_inputs: list[QLineEdit] = []
@@ -146,14 +146,14 @@ class MainWindow(QMainWindow):
         tgt_l.addLayout(tgt_grid)
         layout.addWidget(tgt_panel)
 
-        # --- Envelope panel (F1) — second, closes with the Generate Matrix action ---
+        # --- Envelope panel — second, closes with the Generate Matrix action ---
         self.row_estimate_label = QLabel("")
         self.row_estimate_label.setObjectName("Eyebrow")
         self.row_estimate_label.setStyleSheet(f"color:{COLORS['signal_blue']};")
         self.row_estimate_label.setToolTip(
             "Matrix rows the current envelope will generate (angle steps × load steps)."
         )
-        env_panel, env_l = _panel("Envelope · F1", trailing=self.row_estimate_label)
+        env_panel, env_l = _panel("Envelope", trailing=self.row_estimate_label)
         grid = QGridLayout()
         grid.setSpacing(6)
         self.env_inputs: dict[str, QLineEdit] = {}
@@ -284,15 +284,7 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(16)
 
-        self.placeholder_banner = QLabel(
-            "⚠ PLACEHOLDER — strain is a synthetic stub (PRD M5). "
-            "Metrics & recommendation have no physical meaning yet."
-        )
-        self.placeholder_banner.setWordWrap(True)
-        self.placeholder_banner.setStyleSheet(amber_style())
-        layout.addWidget(self.placeholder_banner)
-
-        # --- Recommendation hero (F4) ---
+        # --- Recommendation hero ---
         hero = QFrame()
         hero.setObjectName("Hero")
         hero_l = QHBoxLayout(hero)
@@ -301,7 +293,7 @@ class MainWindow(QMainWindow):
 
         hero_title_box = QVBoxLayout()
         hero_title_box.setSpacing(2)
-        hero_eyebrow = QLabel("RECOMMENDATION · F4")
+        hero_eyebrow = QLabel("RECOMMENDATION")
         hero_eyebrow.setObjectName("HeroEyebrow")
         hero_caption = QLabel("Optimal bench setting")
         hero_caption.setObjectName("HeroCaption")
@@ -340,7 +332,7 @@ class MainWindow(QMainWindow):
         self.hero_status.setVisible(False)
         hero_l.addWidget(self.hero_status)
 
-        # --- 3D visualization card (PRD §10 / M6) — sibling of the hero; the
+        # --- 3D visualization card — sibling of the hero; the
         # cloud itself lives in a separate window, opened from this card.
         viz_card = QFrame()
         viz_card.setObjectName("Hero")
@@ -379,9 +371,11 @@ class MainWindow(QMainWindow):
         self.btn_export_xlsx.clicked.connect(self._on_export_xlsx)
         export_l.addWidget(self.btn_export_csv)
         export_l.addWidget(self.btn_export_xlsx)
-        matrix_panel, matrix_l = _panel("Matrix · F3", trailing=export_bar)
+        matrix_panel, matrix_l = _panel("Matrix", trailing=export_bar)
         matrix_l.setSpacing(6)
-        self.matrix_subtitle = QLabel("index, angle, load, SG1–SG10, status")
+        # Empty until a matrix lands, then it carries that run's row count and
+        # id. It used to open by listing the columns the header shows anyway.
+        self.matrix_subtitle = QLabel("")
         self.matrix_subtitle.setObjectName("Eyebrow")
         matrix_l.addWidget(self.matrix_subtitle)
 
@@ -408,7 +402,7 @@ class MainWindow(QMainWindow):
 
         cards_row = QHBoxLayout()
         cards_row.setSpacing(12)
-        self.card_r2 = MetricCard("R² TEST", "—", "PLACEHOLDER — no physical meaning")
+        self.card_r2 = MetricCard("R² TEST", "—")
         self.card_mae_angle = MetricCard("MAE ANGLE", "—", "°")
         self.card_mae_load = MetricCard("MAE LOAD", "—", "kN")
         cards_row.addWidget(self.card_r2, 1)
@@ -627,7 +621,7 @@ class MainWindow(QMainWindow):
                 self.report_dialog.charts.to_png_bytes(),
             )
 
-        self._set_status("Model adopted (metrics are PLACEHOLDER)")
+        self._set_status("Model adopted")
         self.btn_predict.setEnabled(True)
         self.btn_open_report.setEnabled(True)
         self._refresh_step_badges()
@@ -638,8 +632,8 @@ class MainWindow(QMainWindow):
         self.hero_angle_value.setStyleSheet("")
         self.hero_load_value.setStyleSheet("")
         self.hero_status.setText(
-            "✓ In envelope · snapped · placeholder"
-            if rec.in_envelope else "⚠ Snapped to envelope · placeholder"
+            "✓ In envelope · snapped"
+            if rec.in_envelope else "⚠ Snapped to envelope"
         )
         self.hero_status.setVisible(True)
         self.cloud.set_recommendation(rec, self._pending_target)

@@ -29,6 +29,3 @@ class MetricCard(QFrame):
 
     def set_value(self, value: str) -> None:
         self.value_label.setText(value)
-
-    def set_placeholder(self, is_placeholder: bool) -> None:
-        self.caption_label.setText("PLACEHOLDER — no physical meaning" if is_placeholder else "")

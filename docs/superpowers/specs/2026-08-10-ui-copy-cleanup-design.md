@@ -51,19 +51,42 @@ and leaves an API that lies about what it does.
 `MetricCard.set_placeholder()` has **no production caller** — only a test. It
 was already dead code before this change; it goes with the rest.
 
+### `amber_style()` goes too
+
+Design review assumed this helper was shared with the small-grid advisory (R2)
+and the parameter-ceiling advisory, and so would survive. It is not: both of
+those set `color: COLORS['amber']` on a plain `Eyebrow` label, and the Studio's
+below-baseline button sets its amber locally. The helper's only two callers were
+the two PLACEHOLDER banners, so it is unreferenced once they go — deleted from
+`ui/theme.py` along with its import in `main_window.py` and `dialog.py`.
+
+### Dynamic strings the panel-title scan missed
+
+Three user-visible strings are built at runtime rather than at construction, so
+they did not appear in the initial sweep of `QLabel(...)` literals:
+
+| File | Before | After |
+|---|---|---|
+| `main_window.py` | status `Model adopted (metrics are PLACEHOLDER)` | `Model adopted` |
+| `main_window.py` | hero pill `✓ In envelope · snapped · placeholder` | `✓ In envelope · snapped` |
+| `main_window.py` | hero pill `⚠ Snapped to envelope · placeholder` | `⚠ Snapped to envelope` |
+
+`matrix_subtitle` is **kept as a widget** for the same reason: `_on_matrix_ready`
+refills it with `{n} rows · training set · {timestamp} · run {id}`, which is that
+run's identity and not redundant. Only its construction-time text — the column
+list — is dropped, so it now opens empty.
+
 ### Redundant copy
 
 | File | Removed |
 |---|---|
-| `ui/main_window.py` | `matrix_subtitle` — `index, angle, load, SG1–SG10, status`, which repeats the column headers directly beneath it |
+| `ui/main_window.py` | `matrix_subtitle`'s initial text — `index, angle, load, SG1–SG10, status`, which repeats the column headers directly beneath it. The label stays; see above |
 | `ui/widgets/matrix_cloud_3d.py` | `sub` — `angle × load × strain channel — strain is a random stub (PRD M5)`; the plot axes label themselves |
 
 ## What stays
 
 - **Per-step hints** in the left column (`Sweep the angle × load grid…` and its
   two siblings) — not selected for removal.
-- **`amber_style()`** in `ui/theme.py` — still used by the small-grid advisory
-  (R2) and the parameter-ceiling advisory. Only its PLACEHOLDER callers go.
 - **`PLACEHOLDER_NOTE`** in `workers/training_worker.py`, written into
   `metrics.json`. Not UI, and it is an archival trace: older run folders already
   carry it, so dropping it from new ones would make two generations of runs
@@ -113,8 +136,11 @@ along with its construction.
 
 ## Verification
 
-1. `./.venv/Scripts/python.exe -m pytest` — green, at two fewer tests plus the
-   one added.
+1. `./.venv/Scripts/python.exe -m pytest --ignore=tests/test_fork_rig.py` —
+   green, at two fewer tests plus the one added. `tests/test_fork_rig.py` is
+   untracked and imports `autofork.ui.widgets.fork_rig_3d`, which does not
+   exist; it fails collection on `main` before this change and is unrelated to
+   it.
 2. `poetry run autofork` — open all five windows once. Removed height is what a
    width test does not check.
 

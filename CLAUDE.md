@@ -10,7 +10,8 @@ pure-Python science core, off-thread worker, and file-based per-run persistence.
 and `docs/superpowers/plans/2026-07-22-autofork-f1-f4-core.md` (implementation plan).
 
 Polish pass (2026-07-25): per-field input validation incl. non-finite rejection
-(NFR-4), non-blocking small-grid advisory (R2), permanent PLACEHOLDER banner (R1).
+(NFR-4), non-blocking small-grid advisory (R2), permanent PLACEHOLDER banner (R1
+— **removed 2026-08-10**, see the UI copy cleanup below).
 See `docs/superpowers/specs/2026-07-25-input-robustness-and-placeholder-ux-design.md`.
 
 3D matrix cloud (2026-07-25): matplotlib Axes3D view (angle × load × chosen strain
@@ -564,6 +565,38 @@ it `Showing attempt #4 · selected attempt #2` instead. That caption label now
 has **two writers** — the one-point sweep note and this one, both true at once
 when a pinned-`k` attempt is not the selected one — so `_refresh_caption` joins
 the notes in one place and neither writer sets the caption directly.
+
+UI copy cleanup (2026-08-10): two kinds of text served the spec rather than the
+engineer, and both are gone. **Requirement ids** left four panel titles
+(`Envelope · F1` and its three siblings are now plain nouns). **The PLACEHOLDER
+warning** appeared six times in one workflow — two banners of near-identical
+wording, three amber pills, one metric-card caption, three of them citing
+`PRD M5` — and is **removed entirely**, widgets and all, at the user's explicit
+decision after being told what it guards. Nothing on screen now distinguishes a
+synthetic result from a measured one; `generate_strain()` is still an invented
+rosette, so a high R² still describes that formula rather than a real fork. That
+is a deliberate accepted risk, not an oversight, and it ends when bench data
+lands (M5).
+
+Three consequences worth knowing. `amber_style()` in `ui/theme.py` is **deleted**
+— design review assumed the small-grid (R2) and parameter-ceiling advisories
+shared it, but both set `color: COLORS['amber']` on a plain `Eyebrow` label, so
+the two banners were its only callers. `MetricCard.set_placeholder()` is deleted
+too; it had **no production caller** and was already dead. And three offending
+strings were built at *runtime*, so a sweep of `QLabel(...)` literals missed
+them: the `Model adopted (metrics are PLACEHOLDER)` status and both hero pills
+(`✓ In envelope · snapped · placeholder`). `matrix_subtitle` keeps its widget —
+`_on_matrix_ready` refills it with that run's row count and id — and loses only
+its opening text, which listed the columns the header shows anyway.
+
+Every removal frees **height only**, so the computed-width machinery
+(`_fit_columns`, the fixed Loss column, `_FlowLayout`, the 260 px chart floor)
+is untouched. `PLACEHOLDER_NOTE` still goes into `metrics.json`: it is not UI,
+and older run folders carry it, so dropping it would split two generations of
+runs over something nobody sees. One test replaces the two deleted ones — it
+walks every `QLabel` of all five windows against
+`PLACEHOLDER|PRD|NFR|· F[1-4]`, so a relapse is caught wherever it lands. See
+`docs/superpowers/specs/2026-08-10-ui-copy-cleanup-design.md`.
 
 ## What AutoFork Is
 

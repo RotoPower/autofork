@@ -26,7 +26,7 @@ from autofork.core.hyperparams import (
     suggest_next,
 )
 from autofork.core.training import AttemptRecord
-from autofork.ui.theme import BADGE_STATES, COLORS, amber_style
+from autofork.ui.theme import BADGE_STATES, COLORS
 from autofork.ui.widgets.training_studio.attempt_table import AttemptTable
 from autofork.ui.widgets.training_studio.live_chart import LiveLossChart
 from autofork.ui.widgets.training_studio.model_panel import ModelPanel
@@ -179,13 +179,6 @@ class TrainingStudioDialog(QDialog):
         body.addWidget(rail_host)
         body.addWidget(right_host, 1)
 
-        note = QLabel(
-            "⚠ PLACEHOLDER — strain is a synthetic stub (PRD M5). Metrics describe "
-            "the stub's structure, not the physical bench."
-        )
-        note.setWordWrap(True)
-        note.setStyleSheet(amber_style())
-
         self.btn_use = QPushButton(USE_IDLE)
         self.btn_use.setObjectName("Primary")
         self.btn_use.setEnabled(False)
@@ -203,7 +196,6 @@ class TrainingStudioDialog(QDialog):
         outer.addLayout(strip)
         outer.addWidget(self._divider())
         outer.addLayout(body, 1)
-        outer.addWidget(note)
         outer.addLayout(footer)
 
     @staticmethod
@@ -435,8 +427,7 @@ class TrainingStudioDialog(QDialog):
         self.btn_use.setEnabled(True)
         if not record.verdict.beats_baseline:
             # No tier and no R²: a good-looking number beside a warning softens
-            # it, and the warning is the message. Amber is set locally rather
-            # than through amber_style(), which builds a bordered advisory box.
+            # it, and the warning is the message.
             self.btn_use.setText(f"⚠ Use attempt #{record.n} · below baseline")
             self.btn_use.setStyleSheet(
                 f"background:{COLORS['amber']}; color:#FFFFFF; border:none;"
