@@ -1,33 +1,111 @@
 # AutoFork
 
-Desktop analysis & recommendation app for a front-fork durability test bench.
-See `docs/superpowers/specs/` for the design and `PRD.md` for requirements.
+Desktop analysis and recommendation app for a front-fork durability test bench.
+The engineer describes the machine's envelope and the strain they want to hit;
+AutoFork sweeps the grid, trains a model on it, and recommends the angle and
+load to set.
+
+## Demo
+
+![AutoFork: target strain and envelope in, matrix generated, model trained, angle and load recommended](docs/assets/demo.gif)
+
+Strain readings are still a synthetic rosette (`generate_strain()`), so the R²
+and the recommendation in the clip describe that formula rather than a measured
+fork. Real bench data replaces it at PRD M5. The clip is produced by
+`scripts/make_demo_gif.py`, which also carries the recording notes.
+
+## What it does
+
+1. **Envelope** — angle and load min/max/increment: the sweep grid, and the
+   settings the recommendation must stay inside.
+2. **Target strain** — the 10-point vector SG1–SG10, in microstrain.
+3. **Generate** — sweep the angle × load grid and populate SG1–SG10 per node.
+   A matrix can also be **imported** from CSV/XLSX instead, envelope and all.
+4. **Train** — the Training Studio: pick a model tier, set or search its
+   hyperparameters, watch the loss curve, read the convergence verdict, and
+   choose which attempt to keep.
+5. **Predict** — feed the target vector to the trained model, snap the answer
+   to the envelope's increments, and report whether it landed inside.
+
+Every run is one folder under `runs/<run_id>/` — `matrix.csv`, `model.joblib`,
+`metrics.json`, `diagnostics.png`, `run_meta.json`. The strain generator is
+seeded, so the same envelope, target and seed reproduce the matrix, the model
+and the recommendation.
+
+Two model tiers ship: **PCR** (`[scaler] → [poly] → PCA → [head]`, the default,
+fits in one closed-form step) and a **hybrid MLP+CNN** in PyTorch. Both are
+tunable, and Auto-tune searches with Optuna's TPE sampler on a
+successive-halving ladder.
+
+## Not in scope
+
+Deliberate project decisions, not gaps:
+
+- **No hardware communication** — no Modbus/serial, no PLC registers, no
+  actuator commands, no live monitoring. AutoFork reads and writes files.
+- **No calibration** — raw-to-engineering-unit conversion belongs to the PLC
+  and the signal conditioner.
 
 ## Dev
 
-    poetry install
-    poetry run autofork      # launch the app
-    poetry run pytest        # run tests
+Needs Python 3.12 or 3.13, Poetry 2.x, and Windows (see the note on macOS
+below).
+
+```bash
+poetry install
+```
+
+```bash
+poetry run autofork
+```
+
+Tests run fastest through the venv interpreter directly, which skips Poetry's
+environment resolution:
+
+```bash
+./.venv/Scripts/python.exe -m pytest
+```
+
+That is the daily loop, and it is **not** a full-suite green: tests marked
+`slow` (full model fits, real searches) show as skipped. Add `--runslow` before
+merging.
+
+Layout is in `CLAUDE.md`; the science lives in `autofork/core/` and imports no
+Qt.
 
 ## Build a Windows .exe
 
-    poetry run pyinstaller autofork.spec --noconfirm
+```bash
+poetry run pyinstaller autofork.spec --noconfirm
+```
 
-Produces `dist/AutoFork/AutoFork.exe` (onedir, ~690 MB — torch and Qt).
-Ship the whole `dist/AutoFork` folder; the exe does not run without its
-`_internal` sibling.
+Produces `dist/AutoFork/AutoFork.exe` (onedir, ~690 MB — torch and Qt). Ship
+the whole `dist/AutoFork` folder; the exe does not run without its `_internal`
+sibling. Pushing a `v*` tag builds and publishes the same zip through
+`.github/workflows/build-windows.yml`.
 
-Set `AUTOFORK_CONSOLE=1` before building to keep a console window attached.
-The windowed build discards stderr, so this is the only way to see a
-traceback from a missing hidden import.
+Set `AUTOFORK_CONSOLE=1` before building to keep a console window attached. The
+windowed build discards stderr, so this is the only way to see a traceback from
+a missing hidden import.
 
 Notes:
 
-- **First launch takes minutes**, later ones about 10 s. matplotlib builds
-  its font cache once; nothing is wrong.
-- A frozen build writes its runs to `%LOCALAPPDATA%\AutoFork\runs`, not
-  beside the executable — the install directory is read-only.
-- The exe is unsigned, so SmartScreen warns on first run ("More info" →
-  "Run anyway"). Silencing it needs a code-signing certificate.
-- macOS is not supported yet: PyInstaller cannot cross-compile, and no part
-  of the app has been run on a Mac.
+- **First launch takes minutes**, later ones about 10 s. matplotlib builds its
+  font cache once; nothing is wrong.
+- A frozen build writes its runs to `%LOCALAPPDATA%\AutoFork\runs`, not beside
+  the executable — the install directory is read-only.
+- The exe is unsigned, so SmartScreen warns on first run ("More info" → "Run
+  anyway"). Silencing it needs a code-signing certificate.
+- macOS is not supported yet: PyInstaller cannot cross-compile, and no part of
+  the app has been run on a Mac.
+
+## Docs
+
+| File | What it holds |
+|---|---|
+| `PRD.md` | requirements and milestones |
+| `DESIGN.md` | design tokens and the UI language |
+| `CLAUDE.md` | architecture, and the reasoning behind each decision |
+| `docs/superpowers/specs/` | one design doc per change, dated |
+
+MIT licensed — see `LICENSE`.
