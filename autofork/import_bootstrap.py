@@ -7,7 +7,43 @@ PySide6 module.
 """
 from __future__ import annotations
 
+_six_preloaded = False
 _preloaded = False
+
+
+def preload_six_consumers() -> None:
+    """Import the synthetic ``six.moves`` modules before Shiboken can see them.
+
+    This is the part that must happen before PySide6 is imported, and it is
+    the whole of it: measured, ``six.moves`` alone is not enough (dateutil
+    reaches further into it), while these four leave pandas and matplotlib
+    safe to import afterwards.
+
+    Split out from :func:`preload_science_dependencies` because a frozen build
+    cannot rely on ``app.py`` running first — PyInstaller's own PySide6
+    runtime hook beats it to the interpreter — so the packaged app calls this
+    from a custom runtime hook instead. Keeping one definition keeps the two
+    entry points from drifting apart.
+
+    The guard is load-bearing, not an optimisation. In the packaged app this
+    runs twice: once from the runtime hook, then again when ``app.py`` calls
+    :func:`preload_science_dependencies`. By then Shiboken is installed, and
+    it wraps ``__import__`` — so it re-inspects six's synthetic importer every
+    time the ``from six.moves import ...`` *statement* executes, even though
+    the modules are already in ``sys.modules``. Running the statement a second
+    time is what crashes, so it must not run a second time.
+    """
+    global _six_preloaded
+    if _six_preloaded:
+        return
+
+    import six.moves  # noqa: F401
+    from six.moves import _thread, range  # noqa: F401
+
+    import dateutil.rrule  # noqa: F401
+    import dateutil.tz  # noqa: F401
+
+    _six_preloaded = True
 
 
 def preload_science_dependencies() -> None:
@@ -16,11 +52,8 @@ def preload_science_dependencies() -> None:
     if _preloaded:
         return
 
-    import six.moves  # noqa: F401
-    from six.moves import _thread, range  # noqa: F401
+    preload_six_consumers()
 
-    import dateutil.rrule  # noqa: F401
-    import dateutil.tz  # noqa: F401
     import matplotlib  # noqa: F401
     import matplotlib.dates  # noqa: F401
     import pandas  # noqa: F401

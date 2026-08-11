@@ -693,6 +693,75 @@ both `pythonw -m autofork` and `poetry run autofork`. Dropping the
 AppUserModelID is not the alternative — without it the taskbar shows the
 Python file icon regardless of timing.
 
+Windows packaging (2026-08-11): `autofork.spec` builds a PyInstaller **onedir**
+bundle, 688 MB (torch 361, Qt 92 after excluding WebEngine and friends).
+Onefile was rejected: it unpacks the whole gigabyte to a temp directory on
+every launch, on top of the seconds AutoFork already spends importing
+torch/sklearn/matplotlib. `upx=False` — UPX corrupts Qt's DLLs. Build with
+`AUTOFORK_CONSOLE=1` to keep stderr; the windowed build discards it, and a
+missing hidden import is otherwise a silent exit.
+
+**`default_run_root()` branches on `sys.frozen`.** A bundle's install
+directory is read-only, so a frozen build writes runs to
+`%LOCALAPPDATA%\AutoFork\runs` (`user_data_root()`, spelled out per-platform
+rather than via `QStandardPaths`, which reads the app name off a
+`QApplication` that tests do not have). Running from source keeps
+`<repo>/runs` — NFR-3 documents it and the existing runs are there.
+
+Two defects that exist **only when frozen**, both found by launching the exe,
+neither catchable by the suite as it stood.
+
+**The import-order guard defeats itself.** `import_bootstrap` exists because
+Shiboken crashes inspecting six's synthetic importer, and it wins by importing
+the six/dateutil chain before PySide6. A bundle destroys that ordering:
+PyInstaller runs `pyi_rth_pyside6.py` before the program script, so PySide6 is
+already loaded when `app.py` line 11 runs and the bootstrap crashes *inside
+itself*. Fixed in two parts. `build_support/pyi_rth_preload.py` is a custom
+runtime hook — `PyiModuleGraph.analyze_runtime_hooks` prepends custom hooks
+ahead of the built-in ones, so it beats the PySide6 hook. It calls a new
+`preload_six_consumers()`, deliberately narrower than
+`preload_science_dependencies()`: it stops before matplotlib, which must not
+be imported until `pyi_rth_mplconfig.py` has isolated `MPLCONFIGDIR`. Measured,
+`six.moves` alone is **not** enough (dateutil reaches further in) while
+six + dateutil leaves pandas and matplotlib safe to import afterwards.
+
+The second part is the subtle one: **the idempotence guard on
+`preload_six_consumers` is load-bearing, not an optimisation.** The hook runs
+it, then `app.py` runs it again — and Shiboken wraps `__import__`, so it
+re-inspects six's importer every time the `from six.moves import ...`
+*statement* executes, even though the modules are already in `sys.modules`.
+Caching the module does not help; the statement must not run twice. Adding the
+hook without the guard changes nothing about the crash, which is what made
+this look like the hook had not run at all.
+
+**scipy.stats will not import from PyInstaller's frozen importer.** Its module
+body ends with a `dir()` sweep that deletes its own `_doc_*` temporaries, then
+`del obj`; under `pyimod02_importers.exec_module` that raises `NameError: name
+'obj' is not defined`, and sklearn imports scipy.stats, so the app dies before
+its first window. **Not our configuration** — reproduced with nothing but
+`import scipy.stats` in a stock PyInstaller bundle (scipy 1.18.0, PyInstaller
+6.22.0). Ruled out along the way: bytecode optimisation level (the module
+execs fine at 0, 1 and 2), and bundling damage (the archived code object is
+byte-identical to a fresh compile). A tracer shows `f_locals is f_globals`
+differing between the frozen and source runs at exactly those lines. The fix
+is `module_collection_mode={"scipy.stats": "py"}`, which collects it as real
+`.py` files so Python's ordinary file importer runs it. The precise mechanism
+is **not** root-caused; the escape hatch is.
+
+**Verified:** the exe launches, the window opens with its title and icon, and
+a second launch reaches the window in 9.5 s (the first takes minutes while
+matplotlib builds its font cache once — startup, not a hang). **Not verified:**
+Generate → Train → Predict has not been exercised inside a bundle, so torch's
+runtime behaviour when frozen is still unproven. A build probe for it was
+written and abandoned at the user's instruction (2026-08-11) because each
+PyInstaller run costs 6–12 minutes on this machine.
+
+`tests/test_app.py` guards the parts that can be guarded from source: the
+frozen run-root branch, that `preload_six_consumers()` alone survives PySide6
+loading first, that repeating it after PySide6 is a no-op, and that the spec
+still registers the runtime hook. **macOS is untouched** — PyInstaller cannot
+cross-compile and no part of the app has ever run on a Mac.
+
 ## What AutoFork Is
 
 Desktop **analysis and recommendation** app (PySide6) for a front-fork durability

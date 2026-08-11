@@ -1,0 +1,85 @@
+name: Build Windows exe
+
+# Tag a commit to publish: the zip is attached to the GitHub Release for that
+# tag, which is the durable download. Run it by hand (workflow_dispatch) to get
+# a build without cutting a release — that zip expires after 5 days.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      upload_artifact:
+        description: "Attach the zip as a downloadable workflow artifact"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write # gh release create/upload
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Poetry
+        run: pipx install poetry==2.4.1
+
+      # poetry.toml pins virtualenvs.in-project, so the venv is at .venv and
+      # cacheable. torch alone is most of a gigabyte to download.
+      - name: Cache the virtualenv
+        uses: actions/cache@v4
+        with:
+          path: .venv
+          key: venv-${{ runner.os }}-py312-${{ hashFiles('poetry.lock') }}
+
+      - name: Install dependencies
+        run: poetry install --no-interaction
+
+      # Guards the packaging invariants: the frozen run-root branch, and the
+      # six/PySide6 import ordering the bundle depends on.
+      - name: Test
+        run: poetry run pytest tests/test_app.py -q
+
+      - name: Build
+        run: poetry run pyinstaller autofork.spec --noconfirm
+
+      - name: Check the bundle
+        run: |
+          if (-not (Test-Path "dist/AutoFork/AutoFork.exe")) { throw "no exe produced" }
+          $mb = [math]::Round((Get-ChildItem dist/AutoFork -Recurse -File |
+                               Measure-Object -Sum Length).Sum / 1MB)
+          Write-Host "bundle = $mb MB"
+          # A collection that silently dropped torch or Qt still produces an
+          # exe; it just fails on the user's machine instead of here.
+          if ($mb -lt 300) { throw "bundle is only $mb MB - something was dropped" }
+
+      - name: Zip
+        run: 7z a -mx=5 AutoFork-windows-x64.zip ./dist/AutoFork/*
+
+      - name: Upload artifact
+        if: inputs.upload_artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AutoFork-windows-x64
+          path: AutoFork-windows-x64.zip
+          retention-days: 5
+
+      - name: Publish to the release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view $env:GITHUB_REF_NAME 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $env:GITHUB_REF_NAME AutoFork-windows-x64.zip --clobber
+          } else {
+            gh release create $env:GITHUB_REF_NAME AutoFork-windows-x64.zip `
+              --title "AutoFork $env:GITHUB_REF_NAME" --generate-notes
+          }

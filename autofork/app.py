@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ctypes
+import os
 import sys
 from pathlib import Path
 
@@ -16,6 +17,7 @@ from PySide6.QtWidgets import QApplication, QWidget  # noqa: E402
 from autofork.ui.main_window import MainWindow  # noqa: E402
 from autofork.ui.theme import build_qss  # noqa: E402
 
+APP_NAME = "AutoFork"
 APP_USER_MODEL_ID = "Rotopower.AutoFork"
 ICON_PATH = Path(__file__).resolve().parent / "assets" / "autofork.ico"
 
@@ -25,8 +27,33 @@ ICON_PATH = Path(__file__).resolve().parent / "assets" / "autofork.ico"
 TASKBAR_ICON_REFRESH_MS = 1200
 
 
+def user_data_root() -> Path:
+    """Return the per-user writable data directory for this app.
+
+    Spelled out rather than taken from ``QStandardPaths``: that reads the
+    application name off the ``QApplication``, so it would answer differently
+    depending on whether one exists yet, and ``default_run_root`` is called
+    from tests where one does not.
+    """
+    if sys.platform == "win32":
+        base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
+    elif sys.platform == "darwin":
+        base = Path.home() / "Library" / "Application Support"
+    else:
+        base = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
+    return base / APP_NAME
+
+
 def default_run_root() -> Path:
-    """Return the repository-local directory for generated run artifacts."""
+    """Return the directory for generated run artifacts.
+
+    A frozen build unpacks into an install directory the user cannot write to
+    (``Program Files``, or the read-only bundle itself), so its runs go to the
+    per-user data directory. Running from source keeps the repository-local
+    ``runs/`` folder: that is what NFR-3 documents and where existing runs are.
+    """
+    if getattr(sys, "frozen", False):
+        return user_data_root() / "runs"
     project_root = Path(__file__).resolve().parent.parent
     return project_root / "runs"
 
