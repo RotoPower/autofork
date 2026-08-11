@@ -90,6 +90,10 @@ a missing hidden import.
 
 Notes:
 
+- **Let the zip finish extracting before launching it.** `socket` travels
+  inside the exe while `_socket.pyd` is a separate file in `_internal`, so a
+  half-extracted bundle dies with `No module named '_socket'` — a message that
+  names neither the zip nor the extraction.
 - **First launch takes minutes**, later ones about 10 s. matplotlib builds its
   font cache once; nothing is wrong.
 - A frozen build writes its runs to `%LOCALAPPDATA%\AutoFork\runs`, not beside
