@@ -7,12 +7,16 @@ load to set.
 
 ## Demo
 
-![AutoFork: target strain and envelope in, matrix generated, model trained, angle and load recommended](docs/assets/demo.gif)
+[![AutoFork: target strain and envelope in, matrix generated, model trained, angle and load recommended](https://cdn.loom.com/sessions/thumbnails/98d33da4df0643679f4d0636b3f38779-f60643c9756d9c53.gif)](https://www.loom.com/share/98d33da4df0643679f4d0636b3f38779)
+
+A three-minute walkthrough — click to play it on Loom.
 
 Strain readings are still a synthetic rosette (`generate_strain()`), so the R²
-and the recommendation in the clip describe that formula rather than a measured
-fork. Real bench data replaces it at PRD M5. The clip is produced by
-`scripts/make_demo_gif.py`, which also carries the recording notes.
+and the recommendation in the video describe that formula rather than a
+measured fork. Real bench data replaces it at PRD M5.
+
+`scripts/make_demo_gif.py` converts a screen recording into an inline GIF, for
+when the demo should live in the repo rather than on Loom.
 
 ## What it does
 
