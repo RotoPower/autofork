@@ -56,8 +56,19 @@ Needs Python 3.12 or 3.13, Poetry 2.x, and Windows (see the note on macOS
 below).
 
 ```bash
-poetry install
+poetry install --all-extras
 ```
+
+`--all-extras` is not optional for development: the package installs in
+layers, and a plain `poetry install` leaves out (and removes) torch, Optuna and
+the Qt stack.
+
+| Install | Adds | For |
+|---|---|---|
+| `pip install autofork` | numpy, pandas, scipy, scikit-learn, joblib, openpyxl | training and predicting with the PCR tier |
+| `autofork[hybrid]` | torch | the Hybrid MLP+CNN tier |
+| `autofork[tune]` | optuna | hyperparameter search |
+| `autofork[gui]` | pyside6, matplotlib | the desktop app (`autofork` command) |
 
 ```bash
 poetry run autofork
@@ -75,7 +86,8 @@ That is the daily loop, and it is **not** a full-suite green: tests marked
 merging.
 
 Layout is in `CLAUDE.md`; the science lives in `autofork/core/` and imports no
-Qt.
+Qt. `tests/library/` holds the library tests, which must pass on an install with no
+extras at all.
 
 ## Build a Windows .exe
 

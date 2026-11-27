@@ -23,8 +23,18 @@ import json
 from pathlib import Path
 
 import numpy as np
-import torch
-from torch import nn
+
+from autofork.core.errors import missing_extra
+
+# torch is the `hybrid` extra. The imports stay literal statements (never
+# importlib.import_module) so PyInstaller's bytecode scan still collects torch.
+try:
+    import torch
+    from torch import nn
+except ModuleNotFoundError as exc:
+    raise missing_extra(
+        exc, "torch", "hybrid", "The hybrid-mlp-cnn model tier"
+    ) from exc
 
 from autofork.core.training import (
     EarlyStopper,

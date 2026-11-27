@@ -884,6 +884,13 @@ Swapping either must NOT touch the sweep/matrix/worker/UI code.
 | Export | `openpyxl` (Excel) |
 | Dev | `pytest`, `pytest-qt` |
 
+Dependencies install in layers (`pyproject.toml`): the **core** is numpy, pandas,
+scipy, scikit-learn, joblib, openpyxl; `torch` is the `hybrid` extra, `optuna` the
+`tune` extra, `pyside6` + `matplotlib` the `gui` extra. Core modules import an
+extra **lazily, with a literal `import` statement** (PyInstaller's bytecode scan
+must still see it) and raise `MissingExtraError` naming the extra
+(`core/errors.py`).
+
 Deferred (PRD M6+): `pyqtgraph`/`pyopengl`/`pyvista` (3D).
 Fonts: Inter / JetBrains Mono (free fallbacks for DESIGN.md's Geist / Geist Mono).
 
@@ -894,7 +901,8 @@ Use the **on-PATH `poetry`** (`/d/poetry/bin/poetry`, Poetry 2.4.1 — verified 
 poetry.__main__`, so do not use that form; an earlier note here recommending it, and
 claiming the on-PATH binary was broken, was wrong.
 
-- `poetry install` — install deps
+- `poetry install --all-extras` — install deps. **Never plain `poetry install`**: it
+  syncs to the core only and uninstalls torch, optuna, PySide6 and matplotlib.
 - `poetry add <pkg>` — add a dependency (updates `pyproject.toml` and `poetry.lock`)
 - `poetry run autofork` — launch the app
 - `./.venv/Scripts/python.exe -m pytest` — run tests (single: `... -m pytest tests/test_x.py::test_name`)

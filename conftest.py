@@ -6,23 +6,30 @@ signature hook otherwise crashes when pandas/dateutil later imports the
 synthetic ``six.moves`` module.
 """
 import os
+from importlib.util import find_spec
 
 import pytest
 
-from autofork.import_bootstrap import preload_science_dependencies
+# A core-only install (no `gui` extra) has neither matplotlib nor PySide6, and
+# nothing to order: the library tests in tests/library must still collect there.
+# `find_spec` asks without importing, so the order below is undisturbed.
+HAS_GUI = find_spec("matplotlib") is not None and find_spec("PySide6") is not None
 
-preload_science_dependencies()
+if HAS_GUI:
+    from autofork.import_bootstrap import preload_science_dependencies
 
-# Load the Qt matplotlib backend only after every six.moves consumer is ready.
-import matplotlib  # noqa: E402
+    preload_science_dependencies()
 
-matplotlib.use("QtAgg")
-import matplotlib.backends.backend_qtagg  # noqa: F401,E402
+    # Load the Qt matplotlib backend only after every six.moves consumer is ready.
+    import matplotlib  # noqa: E402
+
+    matplotlib.use("QtAgg")
+    import matplotlib.backends.backend_qtagg  # noqa: F401,E402
 
 # Under xdist, N workers x torch's default BLAS threads oversubscribes every
 # core and makes the parallel run slower than the serial one. A plain run
 # keeps torch's own defaults.
-if os.environ.get("PYTEST_XDIST_WORKER"):
+if os.environ.get("PYTEST_XDIST_WORKER") and find_spec("torch") is not None:
     import torch
 
     torch.set_num_threads(1)
