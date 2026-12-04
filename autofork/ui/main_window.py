@@ -1,3 +1,5 @@
+# Copyright 2026 PT Rotopower
+# SPDX-License-Identifier: Apache-2.0
 """MainWindow — two-column workspace, wired to the off-thread IterationWorker."""
 from __future__ import annotations
 

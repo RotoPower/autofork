@@ -1,3 +1,5 @@
+# Copyright 2026 PT Rotopower
+# SPDX-License-Identifier: Apache-2.0
 """Matrix import from CSV/XLSX — pure parsing, validation, envelope derivation.
 
 One general import path: any file carrying angle, load, SG1..SG10 columns

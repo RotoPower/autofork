@@ -1,3 +1,5 @@
+# Copyright 2026 PT Rotopower
+# SPDX-License-Identifier: Apache-2.0
 """PCR tier — the component sweep replaces the epoch loop."""
 import numpy as np
 import pytest

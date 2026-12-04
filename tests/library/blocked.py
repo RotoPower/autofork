@@ -1,3 +1,5 @@
+# Copyright 2026 PT Rotopower
+# SPDX-License-Identifier: Apache-2.0
 """Run a snippet in a fresh interpreter where chosen packages cannot be imported.
 
 A fresh process, not `monkeypatch`, because by the time any test runs the

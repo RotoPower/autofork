@@ -1,3 +1,5 @@
+# Copyright 2026 PT Rotopower
+# SPDX-License-Identifier: Apache-2.0
 """The public AutoFork library API.
 
 Train, tune and query a model that maps ten strain-gauge readings (SG1..SG10,

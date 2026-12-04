@@ -19,6 +19,9 @@ console = bool(os.environ.get("AUTOFORK_CONSOLE"))
 # app.py reads the icon as `Path(__file__).parent / "assets"`, which inside the
 # bundle resolves under sys._MEIPASS — so the tree has to keep its package path.
 datas = [("autofork/assets", "autofork/assets")]
+# Apache 2.0 asks that the licence and the NOTICE travel with every copy,
+# and the bundle is a copy: both land at the top of the install folder.
+datas += [("LICENSE", "."), ("NOTICE", ".")]
 datas += collect_data_files("optuna")  # alembic revision scripts for its storage layer
 
 hiddenimports = [

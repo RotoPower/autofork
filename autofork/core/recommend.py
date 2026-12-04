@@ -1,3 +1,5 @@
+# Copyright 2026 PT Rotopower
+# SPDX-License-Identifier: Apache-2.0
 """F3.5 + F4 — predict from the target vector, snap and envelope-check."""
 from __future__ import annotations
 

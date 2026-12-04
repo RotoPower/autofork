@@ -1,3 +1,5 @@
+# Copyright 2026 PT Rotopower
+# SPDX-License-Identifier: Apache-2.0
 from matplotlib import font_manager
 
 from autofork.ui.theme import COLORS, FONT_MONO, FONT_UI, build_qss, matplotlib_rc

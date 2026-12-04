@@ -1,3 +1,5 @@
+# Copyright 2026 PT Rotopower
+# SPDX-License-Identifier: Apache-2.0
 """Declarative per-tier hyperparameter schema (spec section 3).
 
 The Training Studio renders its form from this table, so adding a model tier

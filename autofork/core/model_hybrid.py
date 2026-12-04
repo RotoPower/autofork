@@ -1,3 +1,5 @@
+# Copyright 2026 PT Rotopower
+# SPDX-License-Identifier: Apache-2.0
 """PRD M6 — Hybrid MLP+CNN (PyTorch) regressor. Implements the Regressor seam.
 
 Conv1d branch over the 10 gauge readings + an MLP branch over the same tensor →

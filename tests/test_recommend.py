@@ -1,3 +1,5 @@
+# Copyright 2026 PT Rotopower
+# SPDX-License-Identifier: Apache-2.0
 import numpy as np
 from autofork.core.envelope import Envelope
 from autofork.core.recommend import recommend, Recommendation

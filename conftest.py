@@ -1,3 +1,5 @@
+# Copyright 2026 PT Rotopower
+# SPDX-License-Identifier: Apache-2.0
 """Pytest bootstrap — preload science imports before pytest-qt loads PySide6.
 
 The production bootstrap is deliberately shared here so tests exercise the same

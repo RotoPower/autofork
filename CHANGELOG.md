@@ -41,6 +41,9 @@ versions. Changes that break existing code are listed under **Changed** or
   only. PyTorch, Optuna and the desktop app's dependencies moved to extras.
   For the previous behaviour install `autofork[hybrid,tune,gui]`; for
   development use `poetry install --all-extras`.
+- **Licence:** AutoFork is now licensed under the Apache License 2.0
+  (previously MIT). `LICENSE` and `NOTICE` ship in the wheel, the sdist and
+  the Windows bundle.
 - Hybrid model weights are loaded with `weights_only=True`.
 - `run_meta.json` recommendations written by the desktop app gain
   `synthetic` and `out_of_range`.

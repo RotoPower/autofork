@@ -1,3 +1,5 @@
+# Copyright 2026 PT Rotopower
+# SPDX-License-Identifier: Apache-2.0
 """Import preview — confirm a parsed matrix file before it becomes the run.
 
 Modal deliberately: this is a confirmation step inside the import flow, unlike

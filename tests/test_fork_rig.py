@@ -1,3 +1,5 @@
+# Copyright 2026 PT Rotopower
+# SPDX-License-Identifier: Apache-2.0
 """Tests for the 3D front fork rig view (replaces the matrix cloud)."""
 import math
 

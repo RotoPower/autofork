@@ -1,3 +1,5 @@
+# Copyright 2026 PT Rotopower
+# SPDX-License-Identifier: Apache-2.0
 """F3.6 / NFR-3 — per-run file persistence: one folder per run."""
 from __future__ import annotations
 

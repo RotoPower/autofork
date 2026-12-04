@@ -1,3 +1,5 @@
+# Copyright 2026 PT Rotopower
+# SPDX-License-Identifier: Apache-2.0
 """One training run, end to end: fit, score, gate, verdict.
 
 The sequence used to live inside the Qt training worker. It is science, not

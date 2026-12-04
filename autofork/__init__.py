@@ -1,3 +1,5 @@
+# Copyright 2026 PT Rotopower
+# SPDX-License-Identifier: Apache-2.0
 """AutoFork — Automatic Front Fork Iteration Bench.
 
 The library API is exported from here::

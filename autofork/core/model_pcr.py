@@ -1,3 +1,5 @@
+# Copyright 2026 PT Rotopower
+# SPDX-License-Identifier: Apache-2.0
 """F3.4 — Principal Component Regression (SEAM #2, the sklearn tier).
 
 StandardScaler -> PCA -> LinearRegression, fitted in one closed-form step.

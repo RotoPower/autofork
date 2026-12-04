@@ -1,3 +1,5 @@
+# Copyright 2026 PT Rotopower
+# SPDX-License-Identifier: Apache-2.0
 """Turn a screen recording of AutoFork into the README demo GIF.
 
 Not a test: it shells out to ffmpeg and what it produces is a file the

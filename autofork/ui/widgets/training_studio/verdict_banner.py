@@ -1,3 +1,5 @@
+# Copyright 2026 PT Rotopower
+# SPDX-License-Identifier: Apache-2.0
 """Convergence verdict, baseline gate, and the one action worth taking next."""
 from __future__ import annotations
 

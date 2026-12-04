@@ -1,3 +1,5 @@
+# Copyright 2026 PT Rotopower
+# SPDX-License-Identifier: Apache-2.0
 """Resolve science dependencies before PySide6 installs its import hook.
 
 PySide6's Shiboken signature loader crashes when it inspects the synthetic

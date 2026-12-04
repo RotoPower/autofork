@@ -1,3 +1,5 @@
+# Copyright 2026 PT Rotopower
+# SPDX-License-Identifier: Apache-2.0
 """NFR-1 — off-thread orchestration of the sweep and prediction.
 
 This is the only science-orchestrating class that imports Qt. It holds no

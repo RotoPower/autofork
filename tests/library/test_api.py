@@ -1,3 +1,5 @@
+# Copyright 2026 PT Rotopower
+# SPDX-License-Identifier: Apache-2.0
 """The public API: load / generate -> train -> recommend -> save / load."""
 import json
 import subprocess

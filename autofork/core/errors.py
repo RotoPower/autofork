@@ -1,3 +1,5 @@
+# Copyright 2026 PT Rotopower
+# SPDX-License-Identifier: Apache-2.0
 """Library-level error types, and the one place an optional extra is named.
 
 The package installs in layers: the core trains and predicts with the PCR tier

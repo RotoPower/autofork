@@ -155,4 +155,5 @@ Notes:
 | `CHANGELOG.md` | what changed in each release |
 | `docs/superpowers/specs/` | one design doc per change, dated — internal, never published |
 
-MIT licensed — see `LICENSE`.
+Licensed under the Apache License 2.0 — see `LICENSE` and `NOTICE`.
+Copyright 2026 PT Rotopower.

@@ -1,3 +1,5 @@
+# Copyright 2026 PT Rotopower
+# SPDX-License-Identifier: Apache-2.0
 """Training diagnostics as a separate window (opened from the main results column)."""
 from __future__ import annotations
 

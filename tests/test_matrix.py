@@ -1,3 +1,5 @@
+# Copyright 2026 PT Rotopower
+# SPDX-License-Identifier: Apache-2.0
 import pandas as pd
 from autofork.core.envelope import Envelope
 from autofork.core.matrix import build_matrix, MATRIX_COLUMNS, SG_COLUMNS

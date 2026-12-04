@@ -1,3 +1,5 @@
+# Copyright 2026 PT Rotopower
+# SPDX-License-Identifier: Apache-2.0
 """Model folders: metadata, version checks, and folders written without any."""
 import json
 import warnings

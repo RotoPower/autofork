@@ -1,3 +1,5 @@
+# Copyright 2026 PT Rotopower
+# SPDX-License-Identifier: Apache-2.0
 """F3.4 — regressor interface (SEAM #2) and the grid-aware train/test split.
 
 The two tiers live in `model_pcr.py` and `model_hybrid.py`; this module owns the

@@ -1,3 +1,5 @@
+# Copyright 2026 PT Rotopower
+# SPDX-License-Identifier: Apache-2.0
 """The published Quickstart runs as written, on the core install alone.
 
 A Quickstart that has drifted from the code is worse than none: it is the

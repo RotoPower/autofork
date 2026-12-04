@@ -1,3 +1,5 @@
+# Copyright 2026 PT Rotopower
+# SPDX-License-Identifier: Apache-2.0
 """F3.2 — strain generator (SEAM #1).
 
 A synthetic strain rosette: the 10 gauges sit at different positions around the

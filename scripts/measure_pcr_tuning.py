@@ -1,3 +1,5 @@
+# Copyright 2026 PT Rotopower
+# SPDX-License-Identifier: Apache-2.0
 """Measure tuned PCR against default PCR on the standard grid.
 
 Not a test: the numbers move with the fold shuffle and pinning them would test

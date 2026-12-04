@@ -1,3 +1,5 @@
+# Copyright 2026 PT Rotopower
+# SPDX-License-Identifier: Apache-2.0
 """Library tests — everything here must pass on a core-only install.
 
 The core-only CI job installs the package without extras and runs this folder,

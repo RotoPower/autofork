@@ -1,3 +1,5 @@
+# Copyright 2026 PT Rotopower
+# SPDX-License-Identifier: Apache-2.0
 """NFR-1 — off-thread training for the Training Studio.
 
 Holds no science of its own: it calls core/ functions and emits signals. The

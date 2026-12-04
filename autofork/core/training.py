@@ -1,3 +1,5 @@
+# Copyright 2026 PT Rotopower
+# SPDX-License-Identifier: Apache-2.0
 """Per-epoch training contract and convergence assessment.
 
 Pure Python: no Qt, no torch, no model internals. `core/model.py` imports

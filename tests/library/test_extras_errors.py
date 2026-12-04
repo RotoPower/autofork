@@ -1,3 +1,5 @@
+# Copyright 2026 PT Rotopower
+# SPDX-License-Identifier: Apache-2.0
 """A missing extra says which extra to install, at the moment it is needed."""
 from tests.library.blocked import run_blocked
 

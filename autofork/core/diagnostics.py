@@ -1,3 +1,5 @@
+# Copyright 2026 PT Rotopower
+# SPDX-License-Identifier: Apache-2.0
 """F4.2 — training metrics + diagnostic plot data (from the test split).
 
 While strain is stubbed these metrics are PLACEHOLDER only (no physical meaning).
