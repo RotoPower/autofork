@@ -5,8 +5,9 @@ name: Build Windows exe
 # a build without cutting a release — that zip expires after 5 days.
 #
 # A tag also publishes the library: the wheel and sdist are attached to the
-# same release (job `package`), and the documentation site is deployed to
-# Cloudflare Pages (job `docs`). Neither runs on workflow_dispatch.
+# same release (job `package`), which does not run on workflow_dispatch. The
+# documentation site is not deployed from here: Cloudflare Pages is connected
+# to this repository and builds it on every push to main.
 on:
   push:
     tags: ["v*"]
@@ -135,37 +136,3 @@ jobs:
           else
             gh release create "$GITHUB_REF_NAME" dist/*               --title "AutoFork $GITHUB_REF_NAME" --generate-notes
           fi
-
-  # The production documentation site. Pull requests get a preview from
-  # docs.yml; this is the one deploy to the main branch of the Pages project.
-  docs:
-    if: startsWith(github.ref, 'refs/tags/')
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: read
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Install Poetry
-        run: pipx install poetry==2.4.1
-
-      # Only the docs group, and not the package: mkdocstrings reads the
-      # source statically, so the build needs neither torch nor Qt.
-      - name: Install the docs toolchain
-        run: poetry install --only docs --no-root --no-interaction
-
-      - name: Build
-        run: poetry run zensical build
-
-      - name: Deploy
-        uses: cloudflare/wrangler-action@v3
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: pages deploy site --project-name=autofork-docs --branch=main

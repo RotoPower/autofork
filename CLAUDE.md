@@ -848,8 +848,16 @@ suite**. Both files ship in the wheel, the sdist and the bundle.
 **CI exists for the first time.** `ci.yml` runs the full suite on Windows and
 Ubuntu × Python 3.12/3.13, plus a core-only job (`pip install .`, no extras)
 on `tests/library`. `build-windows.yml` on a `v*` tag additionally attaches
-the wheel and sdist and deploys the docs to Cloudflare Pages
-(`autofork-docs`); `docs.yml` previews them per pull request. `tests/library`
+the wheel and sdist. **The docs are not deployed from Actions**: Cloudflare
+Pages (`autofork-docs`) is connected to the repository, publishes `main` on
+every push and previews every other branch (user's choice, 2026-12-04, over
+the wrangler deploy this first shipped with — two deployers would have
+published the site twice). Its build command is `pip install -r
+docs-requirements.txt && zensical build`, output `site`; `docs.yml` runs that
+same command on pull requests so a broken build shows there first, and
+`docs-requirements.txt` must stay in step with the Poetry `docs` group.
+**Accepted cost:** the site follows `main`, not release tags, so it can
+describe a change no tagged release has yet. `tests/library`
 must therefore never import an extra at module top — a test that needs one
 asks with `pytest.importorskip`. The Quickstart's code blocks are executed by
 a test, so the page cannot go stale silently.
