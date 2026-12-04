@@ -1,3 +1,5 @@
+# Copyright 2026 PT Rotopower
+# SPDX-License-Identifier: Apache-2.0
 """What one search tried, as its own window.
 
 The report used to live in the Studio's rail. Measured on a real PCR search, it

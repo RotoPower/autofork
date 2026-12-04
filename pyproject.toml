@@ -1,21 +1,31 @@
 [project]
 name = "autofork"
-version = "0.1.0"
+version = "0.2.0"
 description = "AutoFork — Automatic Front Fork Iteration Bench (analysis & recommendation)"
 authors = [{ name = "RotoPower" }]
 readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.12,<3.14"
+# Core: enough to train, fine-tune and predict with the PCR tier.
 dependencies = [
-    "pyside6 (>=6.8.2.1,<7.0.0)",
     "numpy (>=2.2.3,<3.0.0)",
     "pandas (>=2.2.3,<3.0.0)",
     "scikit-learn (>=1.6.1,<2.0.0)",
     "scipy (>=1.15.2,<2.0.0)",
-    "torch (>=2.6,<3.0)",
     "joblib (>=1.4,<2.0)",
-    "matplotlib (>=3.9,<4.0)",
     "openpyxl (>=3.1,<4.0)",
-    "optuna (>=4.9.0,<5.0.0)",
+]
+
+[project.optional-dependencies]
+# pip install autofork[hybrid]  — the Hybrid MLP+CNN tier (PyTorch)
+hybrid = ["torch (>=2.6,<3.0)"]
+# pip install autofork[tune]    — hyperparameter search (Optuna TPE)
+tune = ["optuna (>=4.9.0,<5.0.0)"]
+# pip install autofork[gui]     — the desktop app (`autofork` command)
+gui = [
+    "pyside6 (>=6.8.2.1,<7.0.0)",
+    "matplotlib (>=3.9,<4.0)",
 ]
 
 [project.scripts]
@@ -28,6 +38,10 @@ packages = [{ include = "autofork" }]
 pytest = "^8.3"
 pytest-qt = "^4.4"
 pyinstaller = "^6.22.0"
+
+[tool.poetry.group.docs.dependencies]
+zensical = "^0.1.5"
+mkdocstrings-python = "^2.0.11"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

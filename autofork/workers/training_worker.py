@@ -1,3 +1,5 @@
+# Copyright 2026 PT Rotopower
+# SPDX-License-Identifier: Apache-2.0
 """NFR-1 — off-thread training for the Training Studio.
 
 Holds no science of its own: it calls core/ functions and emits signals. The
@@ -10,7 +12,6 @@ import time
 
 from PySide6.QtCore import QObject, Signal, Slot
 
-from autofork.core.diagnostics import compute_diagnostics
 from autofork.core.hyperparams import (
     TIER_ROLES,
     HyperparamError,
@@ -21,13 +22,8 @@ from autofork.core.hyperparams import (
 )
 from autofork.core.model import make_regressor, split_matrix
 from autofork.core.model_pcr import component_ceiling
-from autofork.core.training import (
-    ConvergenceVerdict,
-    TrainingOutcome,
-    assess_component_sweep,
-    assess_convergence,
-    baseline_scores,
-)
+from autofork.core.pipeline import fit_and_assess
+from autofork.core.training import ConvergenceVerdict
 from autofork.core.tuning import configs_for_rows, quick_tune
 
 # Rows below this cannot produce a meaningful train/test split.
@@ -166,49 +162,21 @@ class TrainingWorker(QObject):
             split = self._training_split(df, seed)
             if split is None:
                 return
-            X_train, X_test, y_train, y_test = split
-            history: list = []
 
             def on_epoch(update) -> bool:
-                history.append(update)
                 self.epoch.emit(update)
                 return not self._cancel.is_set()
 
-            model = make_regressor(tier, seed=seed, **hp)
-            started = time.perf_counter()
-            model.fit(X_train, y_train, on_epoch=on_epoch)
-            duration = time.perf_counter() - started
+            # The science is core's (and the library's): fit, score, the
+            # both-target baseline gate, the verdict. This worker adds only
+            # what belongs to the app: signals, cancellation and its wording.
+            outcome = fit_and_assess(split, tier, seed, hp, on_epoch)
+            outcome.metrics["note"] = PLACEHOLDER_NOTE
 
-            diagnostics = compute_diagnostics(model, X_train, X_test, y_train, y_test)
-            metrics = dict(diagnostics.metrics)
-            metrics["model_tier"] = tier
-            metrics["note"] = PLACEHOLDER_NOTE
-
-            baseline = baseline_scores(X_train, y_train, X_test, y_test)
-            # Both targets, not the aggregate. Load reaches R2 ~0.999 on this
-            # data while angle is the hard target, so an aggregate gate passes a
-            # model that learned load and nothing else.
-            beats = (
-                metrics["r2_angle"] > baseline["r2_angle"]
-                and metrics["r2_load"] > baseline["r2_load"]
-            )
-            if is_iterative(tier):
-                max_epochs = hp.get("epochs", hp.get("max_iter", 0))
-                verdict = assess_convergence(history, max_epochs, beats)
-            else:
-                verdict = assess_component_sweep(
-                    history,
-                    chosen_k=model.n_components_,
-                    n_max=model.n_max_,
-                    beats_baseline=beats,
-                    clamped_from=(
-                        model.n_components if model.clamped_ else None
-                    ),
-                )
-
-            cancelled = self._cancel.is_set()
-            if cancelled:
-                verdict = ConvergenceVerdict(
+            if self._cancel.is_set():
+                verdict = outcome.verdict
+                outcome.cancelled = True
+                outcome.verdict = ConvergenceVerdict(
                     verdict.state,
                     verdict.stopped_epoch,
                     verdict.beats_baseline,
@@ -216,20 +184,7 @@ class TrainingWorker(QObject):
                     f"{verdict.stopped_epoch}.",
                 )
 
-            self.finished.emit(
-                TrainingOutcome(
-                    model=model,
-                    metrics=metrics,
-                    diagnostics=diagnostics,
-                    verdict=verdict,
-                    tier=tier,
-                    hyperparams=hp,
-                    epochs_run=history[-1].epoch if history else 0,
-                    duration_s=duration,
-                    cancelled=cancelled,
-                    baseline=baseline,
-                )
-            )
+            self.finished.emit(outcome)
         except HyperparamError as exc:
             self.failed.emit(str(exc), exc.field)
         except Exception as exc:  # noqa: BLE001 - report, never crash the UI

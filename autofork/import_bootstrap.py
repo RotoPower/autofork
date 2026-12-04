@@ -1,3 +1,5 @@
+# Copyright 2026 PT Rotopower
+# SPDX-License-Identifier: Apache-2.0
 """Resolve science dependencies before PySide6 installs its import hook.
 
 PySide6's Shiboken signature loader crashes when it inspects the synthetic
@@ -37,8 +39,16 @@ def preload_six_consumers() -> None:
     if _six_preloaded:
         return
 
-    import six.moves  # noqa: F401
-    from six.moves import _thread, range  # noqa: F401
+    # six is not a dependency of ours: it arrived through python-dateutil,
+    # which dropped it in 4.0. With no six there is no synthetic importer for
+    # Shiboken to trip over, so there is nothing to preload — and requiring it
+    # would crash every fresh install with "No module named 'six'".
+    try:
+        import six.moves  # noqa: F401
+        from six.moves import _thread, range  # noqa: F401
+    except ModuleNotFoundError as exc:
+        if exc.name != "six":
+            raise
 
     import dateutil.rrule  # noqa: F401
     import dateutil.tz  # noqa: F401

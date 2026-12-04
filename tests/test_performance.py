@@ -1,3 +1,5 @@
+# Copyright 2026 PT Rotopower
+# SPDX-License-Identifier: Apache-2.0
 """Spec section 2 acceptance criterion, as a regression guard.
 
 The time ceiling is deliberately loose. It guards against a return to

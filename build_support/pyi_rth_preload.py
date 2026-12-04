@@ -1,3 +1,5 @@
+# Copyright 2026 PT Rotopower
+# SPDX-License-Identifier: Apache-2.0
 """PyInstaller runtime hook: win the import race against PySide6.
 
 From source, ``app.py`` imports the six/dateutil chain before PySide6 so that

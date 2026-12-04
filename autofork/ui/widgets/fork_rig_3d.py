@@ -1,3 +1,5 @@
+# Copyright 2026 PT Rotopower
+# SPDX-License-Identifier: Apache-2.0
 """3D front fork rig posed at the recommendation — PRD section 10 / M6.
 
 Replaces the matrix cloud scatter. The scene is a parametric schematic of the

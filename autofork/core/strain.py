@@ -1,3 +1,5 @@
+# Copyright 2026 PT Rotopower
+# SPDX-License-Identifier: Apache-2.0
 """F3.2 — strain generator (SEAM #1).
 
 A synthetic strain rosette: the 10 gauges sit at different positions around the
@@ -17,6 +19,8 @@ import numbers
 
 import numpy as np
 
+from autofork.core.errors import AutoForkError
+
 N_GAUGES = 10
 
 # Reference load at which a gauge reads its target value (l == 1).
@@ -34,7 +38,7 @@ GAUGE_BEND = tuple(0.15 + 0.30 * k / (N_GAUGES - 1) for k in range(N_GAUGES))
 GAUGE_PHASE = tuple(2.0 * math.pi * k / N_GAUGES for k in range(N_GAUGES))
 
 
-class TargetError(ValueError):
+class TargetError(AutoForkError, ValueError):
     """Target-vector validation error carrying the offending gauge (NFR-4)."""
 
     def __init__(self, field: str, message: str) -> None:

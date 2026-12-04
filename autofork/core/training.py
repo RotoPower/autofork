@@ -1,3 +1,5 @@
+# Copyright 2026 PT Rotopower
+# SPDX-License-Identifier: Apache-2.0
 """Per-epoch training contract and convergence assessment.
 
 Pure Python: no Qt, no torch, no model internals. `core/model.py` imports
@@ -188,6 +190,19 @@ def baseline_scores(X_train, y_train, X_test, y_test) -> dict:
         "mae_angle": float(mean_absolute_error(y_test[:, 0], predicted[:, 0])),
         "mae_load": float(mean_absolute_error(y_test[:, 1], predicted[:, 1])),
     }
+
+
+def beats_baseline(metrics: dict, baseline: dict) -> bool:
+    """The baseline gate: the model must beat a mean predictor on BOTH targets.
+
+    Both targets, not the aggregate. Load reaches R2 ~0.999 on this data while
+    angle is the hard target, so an aggregate gate passes a model that learned
+    load and nothing else.
+    """
+    return bool(
+        metrics["r2_angle"] > baseline["r2_angle"]
+        and metrics["r2_load"] > baseline["r2_load"]
+    )
 
 
 @dataclass

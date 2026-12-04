@@ -1,3 +1,5 @@
+# Copyright 2026 PT Rotopower
+# SPDX-License-Identifier: Apache-2.0
 """F3.4 — regressor interface (SEAM #2) and the grid-aware train/test split.
 
 The two tiers live in `model_pcr.py` and `model_hybrid.py`; this module owns the
@@ -6,14 +8,15 @@ a tier id to a class. Swapping or adding a tier touches nothing else (ML-1).
 """
 from __future__ import annotations
 
+from collections.abc import Iterator, Mapping
 from typing import Protocol, runtime_checkable
 
 import numpy as np
 import pandas as pd
 from sklearn.model_selection import train_test_split
 
+from autofork.core.hyperparams import HYBRID_TIER
 from autofork.core.matrix import SG_COLUMNS
-from autofork.core.model_hybrid import HYBRID_TIER, HybridMLPCNN
 from autofork.core.model_pcr import PCR_TIER, PCRRegressor
 from autofork.core.training import EpochCallback
 
@@ -58,10 +61,48 @@ def split_matrix(df: pd.DataFrame, test_size: float = 0.2, seed: int = 0):
     return X[~in_test], X[in_test], y[~in_test], y[in_test]
 
 
-MODEL_TIERS = {
-    PCR_TIER: PCRRegressor,               # "pcr" — the default tier
-    HYBRID_TIER: HybridMLPCNN,            # "hybrid-mlp-cnn"
-}
+class _TierRegistry(Mapping):
+    """Tier id -> regressor class, importing the hybrid tier only when asked.
+
+    The hybrid tier is PyTorch, and torch is an optional extra (`hybrid`): a
+    plain dict would import it the moment this module loads, and this module is
+    imported by everything that trains, tunes or imports a matrix. Listing the
+    tiers (`iter`, `in`, `len`) therefore costs nothing; only *fetching* the
+    hybrid class imports torch, and a missing torch surfaces there as a
+    MissingExtraError naming the extra.
+    """
+
+    _names = (PCR_TIER, HYBRID_TIER)      # "pcr" first: it is the default tier
+
+    def __getitem__(self, tier: str):
+        if tier == PCR_TIER:
+            return PCRRegressor
+        if tier == HYBRID_TIER:
+            from autofork.core.model_hybrid import HybridMLPCNN
+
+            return HybridMLPCNN
+        raise KeyError(tier)
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._names)
+
+    def __len__(self) -> int:
+        return len(self._names)
+
+    def __contains__(self, tier: object) -> bool:
+        # Mapping's default answers this through __getitem__, which would
+        # import torch to say whether a name is known.
+        return tier in self._names
+
+
+MODEL_TIERS = _TierRegistry()
+
+
+def __getattr__(name: str):
+    """Keep `from autofork.core.model import HybridMLPCNN` working, lazily."""
+    if name == "HybridMLPCNN":
+        return MODEL_TIERS[HYBRID_TIER]
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def make_regressor(tier: str, seed: int, **hyperparams) -> Regressor:

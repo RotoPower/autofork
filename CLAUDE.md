@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 F1–F4 core implemented (branch merged 2026-07-22). PySide6 native-Qt app with a
 pure-Python science core, off-thread worker, and file-based per-run persistence.
-280 tests pass. See `docs/superpowers/specs/2026-07-22-autofork-design.md` (design)
+765 tests are collected (2026-12-04; the "280" this line carried was long stale). See `docs/superpowers/specs/2026-07-22-autofork-design.md` (design)
 and `docs/superpowers/plans/2026-07-22-autofork-f1-f4-core.md` (implementation plan).
 
 Polish pass (2026-07-25): per-field input validation incl. non-finite rejection
@@ -762,6 +762,108 @@ loading first, that repeating it after PySide6 is a no-op, and that the spec
 still registers the runtime hook. **macOS is untouched** — PyInstaller cannot
 cross-compile and no part of the app has ever run on a Mac.
 
+The core is a library (2026-12-04): `pip install autofork` now gives external
+teams a typed API — `load_matrix`, `generate_matrix`, `train`, `tune`,
+`finetune`, `recommend`, `save_model`, `load_model` — in `autofork/api.py`, a
+thin layer over `core/` that reimplements nothing. The desktop app and the exe
+are meant to behave exactly as before. **The library recommends; the caller's
+system acts** — the two scope boundaries below apply to it unchanged. Version
+0.2.0, Apache 2.0, user docs at `userdocs/` (the `docs/` folder is internal
+and never published). **Those eight signatures are frozen**; change one only
+through the deprecation policy in `CHANGELOG.md` (at least one minor version
+of `DeprecationWarning`, via `api.deprecated()`), and ask first.
+
+**Installs are layered, and imports follow.** The core needs numpy, pandas,
+scipy, scikit-learn, joblib, openpyxl; torch is `[hybrid]`, optuna `[tune]`,
+PySide6 + matplotlib `[gui]`. Before this, `core/model.py` imported
+`model_hybrid` at the top, so nearly any core import loaded torch. Optional
+imports are now inside functions as **literal `import` statements** — never
+`importlib.import_module("…")`, which PyInstaller's bytecode scan cannot see —
+and a missing one raises `MissingExtraError` naming the extra.
+`autofork/__init__.py` exports through PEP 562 `__getattr__`, so `import
+autofork` loads nothing, which is also what keeps the six/PySide6 import order
+(`import_bootstrap`) intact. **Accepted cost:** plain `poetry install` now
+*uninstalls* torch, optuna and Qt; development and the exe build need
+`--all-extras`.
+
+**The worker and the library train through one routine.** The validate →
+split → fit → diagnose → verdict sequence and the both-target baseline gate
+lived only in `TrainingWorker`. They moved to `core/pipeline.py`
+(`fit_and_assess`, `assess_fitted`) and `core/training.beats_baseline`; the
+worker calls them and keeps its own cancel handling, timing and signals.
+`EnvelopeError`, `TargetError`, `HyperparamError` and `MatrixError` now share
+the base `AutoForkError` while still being `ValueError`s, so existing `except
+ValueError` sites did not move.
+
+**Every matrix is `measured` or `synthetic`, and the flag travels.**
+`load_matrix` says measured, `generate_matrix` synthetic; it lands in
+`ModelMeta.data_source` and on `Recommendation.synthetic`, and training on
+synthetic data emits `SyntheticDataWarning`. This is the library's answer to
+the PLACEHOLDER labels the UI dropped on 2026-08-10. `Recommendation` also
+gained `out_of_range`: the gauges whose target lies outside that gauge's
+training min/max. Snapping is unchanged — the flag is extra information, not a
+different result — and `run_meta.json` recommendations gain both keys.
+
+**The data hash is over values at 9 significant digits, not bytes**
+(`HASH_DIGITS`). pandas' default CSV parser is not round-trip exact — the same
+matrix read from CSV and from XLSX differed by 1 ulp and hashed differently.
+Nine digits is far below float64's ~16 and far above any gauge's resolution.
+
+**Fine-tuning is accepted only when it wins.** `finetune` holds out whole
+angle levels of the *new* data and keeps the result only if its unit-free
+error there (`scaled_mse`) is lower than the base model's **and** it passes the
+baseline gate on both targets; otherwise it returns the base model with
+`accepted=False` and a message naming the failed condition. PCR has no
+weights to continue from, so it refits on base + new rows and raises without
+base data. The hybrid tier deep-copies the net, **keeps the base
+`x_mean/x_std/y_mean/y_std`**, and trains at `lr × lr_scale` for a quarter of
+the base epochs (minimum 20); `fit` and `finetune` share `_run_epochs`, so
+`fit` stays bit-identical (NFR-2). `replay_fraction` is the share of the
+*fine-tuning set* that is replayed base rows — `round(f/(1−f) × n_new_train)`,
+capped at the base size — not a share of the base data. A model fine-tuned
+from a synthetic parent **stays flagged synthetic** even on measured new data:
+the flag means "some of what this model knows came from a formula", and
+`lineage.base_data_source` records which part. Open for the user to overturn.
+
+**Training data rides with a model only on request.** Every model stores the
+hash; `save_model(..., include_training_data=True)` also writes
+`training_matrix.csv` so a later `finetune` needs no `base_matrix`. Default
+off because a model folder that silently carries a customer's bench data is a
+leak, and the hash alone proves a supplied `base_matrix` is the right one.
+Saving again without the flag **removes** an earlier copy.
+
+**`load_model` reads desktop run folders.** A folder without
+`model_meta.json` loads with metadata reconstructed from `run_meta.json`
+(`lineage.kind == "reconstructed"`, source measured only when the run was
+imported) and a `ModelVersionWarning`. It warns again when major.minor of
+scikit-learn (PCR) or torch (hybrid) differs from the saved one. Hybrid weights
+load with `weights_only=True`, stated rather than left to torch's default.
+
+**Licence is Apache 2.0** (was MIT). `LICENSE` is the unmodified text — a test
+pins its SHA-256 — and the copyright line lives in `NOTICE` as `PT Rotopower`
+(the user's wording). Every tracked `.py` starts with the two-line SPDX
+header, also test-enforced, so **a new source file without it fails the
+suite**. Both files ship in the wheel, the sdist and the bundle.
+
+**CI exists for the first time.** `ci.yml` runs the full suite on Windows and
+Ubuntu × Python 3.12/3.13, plus a core-only job (`pip install .`, no extras)
+on `tests/library`. `build-windows.yml` on a `v*` tag additionally attaches
+the wheel and sdist and deploys the docs to Cloudflare Pages
+(`autofork-docs`); `docs.yml` previews them per pull request. `tests/library`
+must therefore never import an extra at module top — a test that needs one
+asks with `pytest.importorskip`. The Quickstart's code blocks are executed by
+a test, so the page cannot go stale silently.
+
+**Not verified, recorded so nobody assumes otherwise.** The full suite was run
+once, after phase 1 (581 passed, 2 h 52 min on this machine); every later
+phase was checked with targeted files only, at the user's standing request,
+and about 30 Studio search tests plus `tests/test_tuning.py` were not re-run
+after the pipeline move. No workflow has run on GitHub. The GUI tests have
+never run on Linux — the pixel-width tests are the likely casualties, since
+they measure text in whatever font the runner has. The PyInstaller bundle has
+not been rebuilt since `--all-extras`, the `model_hybrid` hidden import and the
+`LICENSE`/`NOTICE` datas were added. The desktop app was not launched by hand.
+
 ## What AutoFork Is
 
 Desktop **analysis and recommendation** app (PySide6) for a front-fork durability
@@ -811,7 +913,9 @@ autofork/
 │   ├── hyperparams.py   # per-tier hyperparameter schema + validation (NFR-4)
 │   ├── tuning.py        # phase D: Optuna TPE + successive halving + cost estimate
 │   ├── recommend.py     # F3.5/F4: predict, snap, envelope check
-│   └── diagnostics.py   # F4.2: metrics (R²/MAE/RMSE) + plot data
+│   ├── diagnostics.py   # F4.2: metrics (R²/MAE/RMSE) + plot data
+│   ├── pipeline.py      # split → fit → diagnose → verdict, shared by the worker and the library
+│   └── errors.py        # AutoForkError, MissingExtraError, MatrixError
 ├── data/
 │   └── run_store.py     # F3.6/NFR-3: per-run folder persistence
 ├── workers/
@@ -833,6 +937,8 @@ autofork/
 │   │       ├── attempt_table.py      # attempt history
 │   │       └── search_results.py     # pop-out per-trial table for one search
 │   └── main_window.py   # F1–F4 layout + worker wiring + CSV/Excel export
+├── api.py               # PUBLIC LIBRARY API — load/generate/train/tune/finetune/recommend/save/load
+├── __init__.py          # lazy (PEP 562) re-export of api.py; importing it loads nothing
 ├── app.py               # QApplication bootstrap
 └── __main__.py          # entry point (poetry run autofork)
 ```
@@ -868,7 +974,9 @@ Swapping either must NOT touch the sweep/matrix/worker/UI code.
 - **NFR-2:** `generate_strain()` is seeded (numpy `Generator`); same envelope + target + seed
   reproduces the matrix, model, and recommendation. Seed recorded per run.
 - **NFR-3:** each run is one folder under `<repo>/runs/<run_id>/` — `matrix.csv`,
-  `model.joblib`, `metrics.json`, `diagnostics.png`, `run_meta.json`.
+  `model.joblib` (PCR) or `model.pt` + `model_arch.json` (hybrid), `metrics.json`,
+  `diagnostics.png`, `run_meta.json`. A folder written by the library's `save_model`
+  instead carries the model files plus `model_meta.json`.
 - **NFR-4:** invalid envelope/target/hyperparameter reported with the offending field; the app
   never trains or predicts on broken input. `EnvelopeError.field` / `TargetError.field` /
   `HyperparamError.field` carry the culprit.
@@ -882,7 +990,15 @@ Swapping either must NOT touch the sweep/matrix/worker/UI code.
 | ML | `scikit-learn`, `joblib` (placeholder tier); `torch` (Hybrid MLP+CNN tier, M6); `optuna` (TPE sampler behind Auto-tune, phase D) |
 | Charts | `matplotlib` (FigureCanvasQTAgg) |
 | Export | `openpyxl` (Excel) |
-| Dev | `pytest`, `pytest-qt` |
+| Dev | `pytest`, `pytest-qt`, `pyinstaller` |
+| Docs | `zensical`, `mkdocstrings-python` (Poetry group `docs`) |
+
+Dependencies install in layers (`pyproject.toml`): the **core** is numpy, pandas,
+scipy, scikit-learn, joblib, openpyxl; `torch` is the `hybrid` extra, `optuna` the
+`tune` extra, `pyside6` + `matplotlib` the `gui` extra. Core modules import an
+extra **lazily, with a literal `import` statement** (PyInstaller's bytecode scan
+must still see it) and raise `MissingExtraError` naming the extra
+(`core/errors.py`).
 
 Deferred (PRD M6+): `pyqtgraph`/`pyopengl`/`pyvista` (3D).
 Fonts: Inter / JetBrains Mono (free fallbacks for DESIGN.md's Geist / Geist Mono).
@@ -894,7 +1010,8 @@ Use the **on-PATH `poetry`** (`/d/poetry/bin/poetry`, Poetry 2.4.1 — verified 
 poetry.__main__`, so do not use that form; an earlier note here recommending it, and
 claiming the on-PATH binary was broken, was wrong.
 
-- `poetry install` — install deps
+- `poetry install --all-extras` — install deps. **Never plain `poetry install`**: it
+  syncs to the core only and uninstalls torch, optuna, PySide6 and matplotlib.
 - `poetry add <pkg>` — add a dependency (updates `pyproject.toml` and `poetry.lock`)
 - `poetry run autofork` — launch the app
 - `./.venv/Scripts/python.exe -m pytest` — run tests (single: `... -m pytest tests/test_x.py::test_name`)

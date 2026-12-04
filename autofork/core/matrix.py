@@ -1,3 +1,5 @@
+# Copyright 2026 PT Rotopower
+# SPDX-License-Identifier: Apache-2.0
 """F3.1/F3.3 — sweep the envelope grid and assemble the training matrix."""
 from __future__ import annotations
 

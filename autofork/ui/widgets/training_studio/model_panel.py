@@ -1,3 +1,5 @@
+# Copyright 2026 PT Rotopower
+# SPDX-License-Identifier: Apache-2.0
 """Stages 1 and 2 — pick a model, set its hyperparameters.
 
 The form is generated from HYPERPARAM_SCHEMA, so adding a model tier later

@@ -1,3 +1,5 @@
+# Copyright 2026 PT Rotopower
+# SPDX-License-Identifier: Apache-2.0
 """PRD M6 — Hybrid MLP+CNN (PyTorch) regressor. Implements the Regressor seam.
 
 Conv1d branch over the 10 gauge readings + an MLP branch over the same tensor →
@@ -19,12 +21,23 @@ assumed, not established.
 """
 from __future__ import annotations
 
+import copy
 import json
 from pathlib import Path
 
 import numpy as np
-import torch
-from torch import nn
+
+from autofork.core.errors import missing_extra
+
+# torch is the `hybrid` extra. The imports stay literal statements (never
+# importlib.import_module) so PyInstaller's bytecode scan still collects torch.
+try:
+    import torch
+    from torch import nn
+except ModuleNotFoundError as exc:
+    raise missing_extra(
+        exc, "torch", "hybrid", "The hybrid-mlp-cnn model tier"
+    ) from exc
 
 from autofork.core.training import (
     EarlyStopper,
@@ -51,6 +64,10 @@ SGD_MOMENTUM = 0.9
 # the reference document's channel choices.
 MIN_MLP_UNITS = 16
 MAX_CONV_CHANNELS = 32
+# Fine-tuning budget when the caller names none: a quarter of the base epochs,
+# floored so a short base run still gets enough steps to move at a reduced rate.
+FINETUNE_EPOCH_FRACTION = 0.25
+MIN_FINETUNE_EPOCHS = 20
 
 _ACTIVATIONS = {"relu": nn.ReLU, "gelu": nn.GELU, "tanh": nn.Tanh}
 _POOLS = {"max2": nn.MaxPool1d, "avg2": nn.AvgPool1d}
@@ -73,6 +90,11 @@ ARCH_KEYS = (
     "fusion_hidden",
     "fusion_dropout",
 )
+
+
+def finetune_epochs(base_epochs: int) -> int:
+    """The default fine-tuning budget for a model trained for `base_epochs`."""
+    return max(MIN_FINETUNE_EPOCHS, int(base_epochs * FINETUNE_EPOCH_FRACTION))
 
 
 def arch_of(hyperparams: dict) -> dict:
@@ -265,12 +287,83 @@ class HybridMLPCNN:
         Xz = torch.tensor(self._xz(X), dtype=torch.float32)
         yz = torch.tensor(self._yz(y), dtype=torch.float32)
 
-        train_idx, val_idx = split_validation(len(X), self.seed)
+        self._net = _Net(**arch_of(self.hp))
+        self._run_epochs(Xz, yz, on_epoch)
+
+    def finetune(
+        self,
+        X,
+        y,
+        on_epoch: EpochCallback | None = None,
+        *,
+        lr_scale: float = 0.1,
+        epochs: int | None = None,
+        freeze_conv: bool = False,
+    ) -> "HybridMLPCNN":
+        """Continue training a copy of this model on new data; `self` is untouched.
+
+        The copy keeps this model's weights as its starting point and **this
+        model's standardisation** (`x_mean`/`x_std`/`y_mean`/`y_std`). Refitting
+        the scaling to a small new set would hand the trained weights inputs on
+        a different scale than the one they learned, which undoes the
+        pre-training before the first step.
+
+        Trains at `lr * lr_scale` for `epochs` (default: a quarter of the base
+        budget, at least `MIN_FINETUNE_EPOCHS`). `freeze_conv` holds the conv
+        branch fixed, weights and BatchNorm statistics alike, so only the dense
+        branch and the head move.
+
+        The returned model keeps the base hyperparameters in `hp` — they
+        describe the network — so the reduced rate and budget are the caller's
+        to record.
+        """
+        if self._net is None:
+            raise RuntimeError("model is not fitted")
+        if not lr_scale > 0:
+            raise ValueError(f"lr_scale must be positive, got {lr_scale!r}")
+        budget = finetune_epochs(self.epochs) if epochs is None else int(epochs)
+        if budget < 1:
+            raise ValueError(f"epochs must be at least 1, got {epochs!r}")
+
+        X = np.asarray(X, dtype=float)
+        y = np.asarray(y, dtype=float)
+        tuned = copy.deepcopy(self)
+        torch.manual_seed(tuned.seed)
+        Xz = torch.tensor(tuned._xz(X), dtype=torch.float32)
+        yz = torch.tensor(tuned._yz(y), dtype=torch.float32)
+
+        for parameter in tuned._net.cnn.parameters():
+            parameter.requires_grad_(not freeze_conv)
+        base_lr, base_epochs = tuned.lr, tuned.epochs
+        tuned.lr, tuned.epochs = base_lr * float(lr_scale), budget
+        try:
+            tuned._run_epochs(Xz, yz, on_epoch, freeze_conv=freeze_conv)
+        finally:
+            tuned.lr, tuned.epochs = base_lr, base_epochs
+            for parameter in tuned._net.cnn.parameters():
+                parameter.requires_grad_(True)
+        tuned._net.eval()
+        return tuned
+
+    def _run_epochs(
+        self,
+        Xz: "torch.Tensor",
+        yz: "torch.Tensor",
+        on_epoch: EpochCallback | None,
+        freeze_conv: bool = False,
+    ) -> None:
+        """The epoch loop on `self._net`, shared by `fit` and `finetune`.
+
+        Reads `self.lr` and `self.epochs`. Everything that draws from torch's
+        global generator happens in the caller, before this runs, in the order
+        `fit` always did it — so a fit stays reproducible to the bit (NFR-2).
+        """
+        train_idx, val_idx = split_validation(len(Xz), self.seed)
         train_t = torch.tensor(np.asarray(train_idx), dtype=torch.long)
         val_t = torch.tensor(np.asarray(val_idx), dtype=torch.long)
 
-        self._net = _Net(**arch_of(self.hp))
-        opt = self._make_optimizer(self._net.parameters())
+        trainable = [p for p in self._net.parameters() if p.requires_grad]
+        opt = self._make_optimizer(trainable)
         scheduler = self._make_scheduler(opt)
         plateau = self.hp["scheduler"] == "plateau"
         loss_fn = nn.MSELoss()
@@ -280,6 +373,10 @@ class HybridMLPCNN:
 
         for epoch in range(1, self.epochs + 1):
             self._net.train()
+            if freeze_conv:
+                # train() would let a frozen branch's BatchNorm keep re-estimating
+                # its running statistics from the new data, and its dropout fire.
+                self._net.cnn.eval()
             order = train_t[torch.randperm(len(train_t), generator=shuffle)]
             running = 0.0
             for start in range(0, len(order), self.batch_size):
@@ -291,7 +388,7 @@ class HybridMLPCNN:
                 loss = loss_fn(self._net(Xz[batch]), yz[batch])
                 loss.backward()
                 # Cheap insurance against one bad batch destroying a trial.
-                nn.utils.clip_grad_norm_(self._net.parameters(), GRAD_CLIP)
+                nn.utils.clip_grad_norm_(trainable, GRAD_CLIP)
                 opt.step()
                 running += float(loss.detach()) * len(batch)
             train_loss = running / max(1, len(order))
@@ -368,6 +465,10 @@ class HybridMLPCNN:
         m._x_mean = np.array(cfg["x_mean"]); m._x_std = np.array(cfg["x_std"])
         m._y_mean = np.array(cfg["y_mean"]); m._y_std = np.array(cfg["y_std"])
         m._net = _Net(**arch_of(m.hp))
-        m._net.load_state_dict(torch.load(folder / "model.pt"))
+        # weights_only: a state_dict is tensors and nothing else, so refuse
+        # to unpickle anything more from a file that may have come from outside.
+        m._net.load_state_dict(
+            torch.load(folder / "model.pt", weights_only=True, map_location="cpu")
+        )
         m._net.eval()
         return m

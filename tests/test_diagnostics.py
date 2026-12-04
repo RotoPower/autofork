@@ -1,3 +1,5 @@
+# Copyright 2026 PT Rotopower
+# SPDX-License-Identifier: Apache-2.0
 import numpy as np
 import pytest
 from autofork.core.diagnostics import compute_diagnostics, Diagnostics

@@ -1,3 +1,5 @@
+# Copyright 2026 PT Rotopower
+# SPDX-License-Identifier: Apache-2.0
 """Loss curve that grows one point per reported epoch."""
 from __future__ import annotations
 

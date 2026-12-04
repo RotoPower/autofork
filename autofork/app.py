@@ -1,3 +1,5 @@
+# Copyright 2026 PT Rotopower
+# SPDX-License-Identifier: Apache-2.0
 """QApplication bootstrap: apply global QSS + app icon, open MainWindow."""
 from __future__ import annotations
 

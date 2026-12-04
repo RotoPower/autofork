@@ -1,3 +1,5 @@
+# Copyright 2026 PT Rotopower
+# SPDX-License-Identifier: Apache-2.0
 """matplotlib diagnostic charts embedded in Qt (FigureCanvasQTAgg)."""
 from __future__ import annotations
 

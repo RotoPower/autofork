@@ -1,3 +1,7 @@
+# Copyright 2026 PT Rotopower
+# SPDX-License-Identifier: Apache-2.0
+import sys
+
 import pytest
 
 from autofork.core.hyperparams import (
@@ -813,6 +817,10 @@ def test_pcr_never_trips_the_parameter_advisory(qtbot):
     assert panel.advisory_label.isHidden()
 
 
+@pytest.mark.skipif(
+    sys.platform != "win32",
+    reason="measures text in the installed font; the app ships on Windows only and other fonts are wider",
+)
 def test_every_tier_label_fits_the_combo_without_clipping(qtbot):
     """The rail is a fixed 280 px and the attempt table has no spare width to
     give, so a label that overflows gets truncated rather than widening anything.

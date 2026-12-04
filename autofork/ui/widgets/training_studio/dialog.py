@@ -1,3 +1,5 @@
+# Copyright 2026 PT Rotopower
+# SPDX-License-Identifier: Apache-2.0
 """Training Studio — the cockpit for the 4-stage training workflow.
 
 Stages are shown as status, not navigation: the strip marks progress and gates

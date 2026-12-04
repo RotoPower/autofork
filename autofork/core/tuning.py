@@ -1,3 +1,5 @@
+# Copyright 2026 PT Rotopower
+# SPDX-License-Identifier: Apache-2.0
 """Budgeted hyperparameter search (spec section 3).
 
 Optuna's TPE sampler chooses the configurations; the successive-halving ladder
@@ -16,9 +18,9 @@ import itertools
 import math
 from dataclasses import dataclass
 
-import optuna
-from optuna.samplers import TPESampler
+from typing import TYPE_CHECKING
 
+from autofork.core.errors import missing_extra
 from autofork.core.hyperparams import (
     HYBRID_TIER,
     HYPERPARAM_SCHEMA,
@@ -32,6 +34,26 @@ from autofork.core.hyperparams import (
     validate_hyperparams,
 )
 from autofork.core.model import make_regressor
+
+if TYPE_CHECKING:
+    import optuna
+
+
+def _optuna():
+    """Import Optuna on first use — it is the `tune` extra, not a core dependency.
+
+    Everything else in this module (budgets, ladders, the search-space helpers
+    the model panel reads) works without it; only a search itself needs the
+    sampler. A literal `import` statement, so PyInstaller still collects it.
+    """
+    try:
+        import optuna
+    except ModuleNotFoundError as exc:
+        raise missing_extra(
+            exc, "optuna", "tune", "Hyperparameter search"
+        ) from exc
+    return optuna
+
 
 # Configurations the first rung screens, unless the caller says otherwise.
 TUNE_CONFIGS = 12
@@ -253,10 +275,13 @@ def make_study(seed: int) -> optuna.Study:
     Verbosity is turned down because Optuna logs a line per trial to stderr by
     default, which in a desktop app is noise nobody reads.
     """
+    optuna = _optuna()
     optuna.logging.set_verbosity(optuna.logging.WARNING)
     return optuna.create_study(
         direction="minimize",
-        sampler=TPESampler(seed=seed, n_startup_trials=TPE_STARTUP_TRIALS),
+        sampler=optuna.samplers.TPESampler(
+            seed=seed, n_startup_trials=TPE_STARTUP_TRIALS
+        ),
     )
 
 
@@ -477,6 +502,7 @@ def quick_tune(
     if n_configs < 1:
         raise ValueError("n_configs must be at least 1")
 
+    optuna = _optuna()
     study = make_study(seed)
     # A caller-supplied space is already narrowed and validated by `narrow`;
     # None means the tier's default. Either way these are plain HyperparamSpec
