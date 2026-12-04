@@ -28,6 +28,11 @@ gui = [
     "matplotlib (>=3.9,<4.0)",
 ]
 
+[project.urls]
+Documentation = "https://autofork-docs.pages.dev/"
+Repository = "https://github.com/RotoPower/autofork"
+Changelog = "https://github.com/RotoPower/autofork/blob/main/CHANGELOG.md"
+
 [project.scripts]
 autofork = "autofork.__main__:main"
 
