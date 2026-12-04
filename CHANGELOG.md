@@ -7,7 +7,27 @@ AutoFork is at version 0.x: the public API may still change between minor
 versions. Changes that break existing code are listed under **Changed** or
 **Removed** and marked **Breaking**.
 
+## Deprecation policy
+
+Nothing in the public API (the names exported by `import autofork`) is removed
+or changes meaning without warning. A function, argument or field that is on
+its way out first spends **at least one minor version** emitting
+`DeprecationWarning`, naming the version it will be removed in and what to use
+instead. So code that runs without a `DeprecationWarning` on 0.N keeps working
+on 0.N+1.
+
+Python hides `DeprecationWarning` outside `__main__` by default. Run your
+tests with `-W error::DeprecationWarning` to see them before an upgrade does.
+
+Not covered: anything under `autofork.core`, `autofork.ui`, `autofork.workers`
+or `autofork.data`, and any name starting with an underscore. Those are
+internals of the library and the desktop app and may change in any release.
+
 ## Unreleased
+
+## 0.2.0
+
+The first version published as a library.
 
 ### Added
 
@@ -32,6 +52,9 @@ versions. Changes that break existing code are listed under **Changed** or
 - **Optional extras.** `autofork[hybrid]` (PyTorch), `autofork[tune]`
   (Optuna) and `autofork[gui]` (PySide6, matplotlib). A missing extra raises
   `MissingExtraError` naming the extra to install.
+- **Releases.** Each tagged release carries the wheel and the sdist beside
+  the Windows bundle, and CI tests the core-only install on Windows and Linux
+  under Python 3.12 and 3.13.
 - **Error base class.** `AutoForkError`, shared by `MatrixError`,
   `EnvelopeError`, `TargetError`, `HyperparamError` and `MissingExtraError`.
 

@@ -24,6 +24,7 @@ import hashlib
 import json
 import time
 import uuid
+import functools
 import warnings
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
@@ -90,6 +91,50 @@ class SyntheticDataWarning(UserWarning):
 
 class ModelVersionWarning(UserWarning):
     """A saved model is missing metadata, or was saved by other library versions."""
+
+
+def deprecated(since: str, removed_in: str, instead: str | None = None) -> Callable:
+    """Mark a public function as deprecated; calling it warns, then runs it.
+
+    The policy this implements: nothing public is removed or changes meaning
+    without first spending at least one minor version emitting
+    `DeprecationWarning`. `since` is the version that started warning and
+    `removed_in` the earliest version that may drop it, so `removed_in` must
+    be a later minor version than `since`.
+
+        @deprecated(since="0.3", removed_in="0.4", instead="autofork.train")
+        def fit(...): ...
+
+    For maintainers of the library, not part of the public API.
+    """
+    def numeric(version: str) -> tuple[int, ...]:
+        # Integers, not strings: "0.10" must sort after "0.9".
+        return tuple(int(part) for part in version.split(".")[:2])
+
+    if numeric(removed_in) <= numeric(since):
+        raise ValueError(
+            f"removed_in ({removed_in}) must be a later version than since ({since})"
+        )
+
+    def decorate(func: Callable) -> Callable:
+        message = (
+            f"autofork.{func.__name__} is deprecated since {since} "
+            f"and will be removed in {removed_in}."
+        )
+        if instead:
+            message += f" Use {instead} instead."
+
+        @functools.wraps(func)
+        def wrapper(*args: Any, **kwargs: Any) -> Any:
+            # stacklevel=2: the warning points at the caller's line, which is
+            # the line that has to change.
+            warnings.warn(message, DeprecationWarning, stacklevel=2)
+            return func(*args, **kwargs)
+
+        wrapper.__deprecated__ = message  # PEP 702's attribute, for tooling
+        return wrapper
+
+    return decorate
 
 
 # --------------------------------------------------------------------------- #
