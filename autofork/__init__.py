@@ -33,6 +33,7 @@ __all__ = [
     "TargetError",
     "TrainResult",
     "__version__",
+    "finetune",
     "generate_matrix",
     "load_matrix",
     "load_model",

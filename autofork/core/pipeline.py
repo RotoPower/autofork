@@ -62,7 +62,6 @@ def fit_and_assess(
     own callback asked for the stop, so it sets `cancelled` — and rewords the
     verdict — itself.
     """
-    X_train, X_test, y_train, y_test = split
     history: list[EpochUpdate] = []
 
     def record(update: EpochUpdate) -> bool:
@@ -71,14 +70,38 @@ def fit_and_assess(
 
     model = make_regressor(tier, seed=seed, **hyperparams)
     started = time.perf_counter()
-    model.fit(X_train, y_train, on_epoch=record)
+    model.fit(split[0], split[2], on_epoch=record)
     duration = time.perf_counter() - started
+    return assess_fitted(model, split, tier, hyperparams, history, duration)
 
+
+def assess_fitted(
+    model,
+    split,
+    tier: str,
+    hyperparams: dict,
+    history: list[EpochUpdate],
+    duration: float,
+    baseline_train=None,
+) -> TrainingOutcome:
+    """Score an already-fitted model on `split` and give its verdict.
+
+    The half of `fit_and_assess` that does not fit, so fine-tuning — which
+    produces its model another way — is judged by the same diagnostics, the
+    same both-target gate and the same verdict as a first training run.
+
+    `baseline_train` is the `(X, y)` the mean predictor is fitted on, when that
+    should differ from the split's own training rows. Fine-tuning passes the
+    new data alone: a mean taken over base and new rows together would be an
+    easier predictor to beat than one that has seen only the new bench.
+    """
+    X_train, X_test, y_train, y_test = split
     diagnostics = compute_diagnostics(model, X_train, X_test, y_train, y_test)
     metrics = dict(diagnostics.metrics)
     metrics["model_tier"] = tier
 
-    baseline = baseline_scores(X_train, y_train, X_test, y_test)
+    base_X, base_y = (X_train, y_train) if baseline_train is None else baseline_train
+    baseline = baseline_scores(base_X, base_y, X_test, y_test)
     beats = beats_baseline(metrics, baseline)
     if is_iterative(tier):
         max_epochs = hyperparams.get("epochs", hyperparams.get("max_iter", 0))

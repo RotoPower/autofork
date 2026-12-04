@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import time
 import uuid
 import warnings
 from dataclasses import asdict, dataclass, field, replace
@@ -33,15 +34,24 @@ import pandas as pd
 
 from autofork.core.envelope import Envelope, EnvelopeError
 from autofork.core.errors import AutoForkError, MatrixError, MissingExtraError
-from autofork.core.hyperparams import HyperparamError, HyperparamSpec
+from autofork.core.hyperparams import (
+    PCR_TIER,
+    HyperparamError,
+    HyperparamSpec,
+)
 from autofork.core.matrix import MATRIX_COLUMNS, SG_COLUMNS, build_matrix
 from autofork.core.matrix_import import (
     format_error_report,
     load_matrix_file,
     parse_frame,
 )
-from autofork.core.model import MODEL_TIERS, Regressor
-from autofork.core.pipeline import split_for_training, train_matrix
+from autofork.core.model import MODEL_TIERS, Regressor, make_regressor
+from autofork.core.model_pcr import scaled_mse, target_scales
+from autofork.core.pipeline import (
+    assess_fitted,
+    split_for_training,
+    train_matrix,
+)
 from autofork.core.recommend import Recommendation, feature_range_of
 from autofork.core.recommend import recommend as _core_recommend
 from autofork.core.strain import TargetError, validate_target
@@ -50,6 +60,9 @@ from autofork.core.training import ConvergenceVerdict, EpochCallback, EpochUpdat
 DataSource = Literal["measured", "synthetic"]
 
 MODEL_META_FILE = "model_meta.json"
+# Written only on request (`save_model(..., include_training_data=True)`): a
+# model folder that silently carried a customer's bench data would be a leak.
+TRAINING_DATA_FILE = "training_matrix.csv"
 # Bumped when model_meta.json changes shape in a way a reader must know about.
 META_FORMAT = 1
 # Significant digits (after the first) a data hash keeps. Far below float64's
@@ -306,10 +319,15 @@ class Model:
     Attributes:
         regressor: The fitted estimator (``predict(X)`` → ``[angle, load]``).
         meta: Provenance — tier, hyperparameters, data source and hash, lineage.
+        training_data: The matrix the model was trained on, when it is at hand:
+            always for a model trained in this process, and for a loaded model
+            only if it was saved with ``include_training_data=True``.
+            :func:`finetune` uses it as the base data.
     """
 
     regressor: Regressor
     meta: ModelMeta
+    training_data: Matrix | None = field(default=None, repr=False)
 
     @property
     def tier(self) -> str:
@@ -455,7 +473,7 @@ def train(
             "it has not learned a usable mapping from this data. " + message
         )
     return TrainResult(
-        model=Model(regressor=outcome.model, meta=meta),
+        model=Model(regressor=outcome.model, meta=meta, training_data=matrix),
         metrics=dict(outcome.metrics),
         baseline=dict(outcome.baseline),
         verdict=verdict,
@@ -464,6 +482,274 @@ def train(
         message=message,
         epochs_run=outcome.epochs_run,
         duration_s=outcome.duration_s,
+    )
+
+
+def _base_data(model: Model, base_matrix: Matrix | None) -> Matrix | None:
+    """The data `model` was trained on: supplied, attached, or unavailable."""
+    if base_matrix is None:
+        return model.training_data
+    base_matrix = _require_matrix(base_matrix)
+    expected = model.meta.data_hash
+    if expected and base_matrix.data_hash != expected:
+        raise AutoForkError(
+            "base_matrix is not the data this model was trained on: its hash "
+            f"is {base_matrix.data_hash[:12]}…, the model records "
+            f"{expected[:12]}…. Pass the matrix the model was trained on, or "
+            "save models with include_training_data=True so it travels with them."
+        )
+    return base_matrix
+
+
+def _training_arrays(matrix: Matrix) -> tuple[np.ndarray, np.ndarray]:
+    return (
+        matrix.data[SG_COLUMNS].to_numpy(dtype=float),
+        matrix.data[["angle", "load"]].to_numpy(dtype=float),
+    )
+
+
+def _combined(base: Matrix | None, new: Matrix) -> Matrix:
+    """Base rows followed by new rows: the data a fine-tuned model stands on."""
+    if base is None:
+        return new
+    columns = ["angle", "load", *SG_COLUMNS]
+    frame = pd.concat([base.data[columns], new.data[columns]], ignore_index=True)
+    frame.insert(0, "index", range(len(frame)))
+    both_measured = base.source == "measured" and new.source == "measured"
+    return Matrix(
+        data=frame[MATRIX_COLUMNS],
+        source="measured" if both_measured else "synthetic",
+    )
+
+
+def finetune(
+    model: Model,
+    new_matrix: Matrix,
+    base_matrix: Matrix | None = None,
+    *,
+    seed: int | None = None,
+    on_epoch: EpochCallback | None = None,
+    lr_scale: float = 0.1,
+    epochs: int | None = None,
+    freeze_conv: bool = False,
+    replay_fraction: float = 0.3,
+) -> TrainResult:
+    """Adapt a trained model to new data, keeping it only if it got better.
+
+    The headline use is pre-training on synthetic data and fine-tuning on a
+    small measured set. Whole angle levels of ``new_matrix`` are held out; the
+    fine-tuned model is kept only if, on those held-out rows, it (a) has a
+    lower error than the base model and (b) beats a mean predictor on both
+    angle and load. Otherwise the **base model is returned unchanged** with
+    ``accepted=False`` and a ``message`` saying which condition failed.
+
+    How each tier adapts:
+
+    * ``"pcr"`` is refitted, with the base model's hyperparameters, on the base
+      data plus the new training rows. It therefore needs the base data.
+    * ``"hybrid-mlp-cnn"`` continues training from the base weights at a
+      reduced learning rate, keeping the base model's input/output scaling.
+      Base data is optional; when available, some of it is mixed in so the
+      model does not forget what it knew.
+
+    Args:
+        model: The model to adapt. It is never modified.
+        new_matrix: The new data, at least 10 rows.
+        base_matrix: The data ``model`` was trained on. Not needed when the
+            model carries it (trained in this process, or saved with
+            ``include_training_data=True``). Checked against the hash the
+            model recorded.
+        seed: Seed for the hold-out split, the replay sample and training.
+            Defaults to the base model's seed.
+        on_epoch: Progress callback, as in :func:`train`.
+        lr_scale: Hybrid only. Multiplies the base learning rate.
+        epochs: Hybrid only. Epoch budget; defaults to a quarter of the base
+            model's, at least 20.
+        freeze_conv: Hybrid only. Hold the convolutional branch fixed and
+            adapt only the dense branch and the head.
+        replay_fraction: Hybrid only. Share of the fine-tuning set drawn from
+            the base data (0 disables it; must be below 1).
+
+    Returns:
+        The result. ``model`` is the fine-tuned model when ``accepted`` is
+        True, else the base model. ``metrics`` always describe the fine-tuned
+        candidate on the held-out new rows, and carry ``holdout_loss`` and
+        ``base_holdout_loss`` — the two numbers the decision compared.
+
+        An accepted model is flagged ``"measured"`` only when both the base
+        and the new data were measured; its ``meta.lineage`` records each
+        source, both data hashes and the parent model id.
+
+    Raises:
+        AutoForkError: A PCR model has no base data to refit on, or
+            ``base_matrix`` is not the data the model was trained on.
+        MatrixError: ``new_matrix`` has too few rows.
+        ValueError: ``replay_fraction``, ``lr_scale`` or ``epochs`` is out of
+            range.
+
+    Warns:
+        SyntheticDataWarning: ``new_matrix`` is synthetic.
+    """
+    model = _require_model(model)
+    new_matrix = _require_matrix(new_matrix)
+    if not 0.0 <= replay_fraction < 1.0:
+        raise ValueError(
+            f"replay_fraction must be in [0, 1), got {replay_fraction!r}"
+        )
+    if new_matrix.source == "synthetic":
+        warnings.warn(
+            "Fine-tuning on synthetic strain data: the result describes the "
+            "generator's formula, not a real fork.",
+            SyntheticDataWarning,
+            stacklevel=2,
+        )
+    seed = model.meta.seed if seed is None else int(seed)
+    tier = model.tier
+    hyperparams = dict(model.meta.hyperparameters)
+    base = _base_data(model, base_matrix)
+
+    X_train, X_test, y_train, y_test = split_for_training(new_matrix.data, seed)
+    fit_X, fit_y = X_train, y_train
+    history: list[EpochUpdate] = []
+
+    def record(update: EpochUpdate) -> bool:
+        history.append(update)
+        return True if on_epoch is None else on_epoch(update)
+
+    options: dict[str, Any] = {}
+    started = time.perf_counter()
+    if tier == PCR_TIER:
+        if base is None:
+            raise AutoForkError(
+                "A PCR model is fine-tuned by refitting on its base data plus "
+                "the new data, and this model does not carry its base data. "
+                "Pass base_matrix, or save models with "
+                "include_training_data=True."
+            )
+        base_X, base_y = _training_arrays(base)
+        fit_X = np.vstack([base_X, X_train])
+        fit_y = np.vstack([base_y, y_train])
+        candidate = make_regressor(tier, seed=seed, **hyperparams)
+        candidate.fit(fit_X, fit_y, on_epoch=record)
+    else:
+        from autofork.core.model_hybrid import finetune_epochs
+
+        replay_rows = 0
+        if base is not None and replay_fraction > 0:
+            base_X, base_y = _training_arrays(base)
+            wanted = round(replay_fraction / (1.0 - replay_fraction) * len(X_train))
+            replay_rows = min(len(base_X), wanted)
+            picked = np.random.default_rng(seed).choice(
+                len(base_X), size=replay_rows, replace=False
+            )
+            fit_X = np.vstack([X_train, base_X[picked]])
+            fit_y = np.vstack([y_train, base_y[picked]])
+        budget = (
+            finetune_epochs(int(hyperparams.get("epochs", 0)))
+            if epochs is None
+            else int(epochs)
+        )
+        candidate = model.regressor.finetune(
+            fit_X,
+            fit_y,
+            on_epoch=record,
+            lr_scale=lr_scale,
+            epochs=budget,
+            freeze_conv=freeze_conv,
+        )
+        options = {
+            "lr_scale": float(lr_scale),
+            "epochs": budget,
+            "freeze_conv": bool(freeze_conv),
+            "replay_fraction": float(replay_fraction),
+            "replay_rows": int(replay_rows),
+        }
+        hyperparams_run = {**hyperparams, "epochs": budget}
+    duration = time.perf_counter() - started
+
+    outcome = assess_fitted(
+        candidate,
+        (fit_X, X_test, fit_y, y_test),
+        tier,
+        hyperparams if tier == PCR_TIER else hyperparams_run,
+        history,
+        duration,
+        baseline_train=(X_train, y_train),
+    )
+
+    # The same unit-free error PCR selects its components on, so degrees and
+    # kilonewtons weigh equally and neither target decides alone.
+    scales = target_scales(_training_arrays(new_matrix)[1])
+    base_loss = scaled_mse(model.predict(X_test), y_test, scales)
+    new_loss = scaled_mse(candidate.predict(X_test), y_test, scales)
+    metrics = dict(outcome.metrics)
+    metrics["holdout_loss"] = new_loss
+    metrics["base_holdout_loss"] = base_loss
+
+    verdict = outcome.verdict
+    improved = new_loss < base_loss
+    accepted = improved and verdict.beats_baseline
+    if accepted:
+        combined = _combined(base, new_matrix)
+        meta = replace(
+            model.meta,
+            model_id=uuid.uuid4().hex,
+            seed=seed,
+            data_source=combined.source,
+            data_hash=combined.data_hash,
+            n_rows=len(combined),
+            feature_range=feature_range_of(combined.data),
+            parent_model_id=model.meta.model_id,
+            lineage={
+                "kind": "finetune",
+                "base_data_hash": model.meta.data_hash,
+                "base_data_source": model.meta.data_source,
+                "base_data_used": base is not None,
+                "new_data_hash": new_matrix.data_hash,
+                "new_data_source": new_matrix.source,
+                "new_rows": len(new_matrix),
+                "options": options,
+            },
+            versions=_installed_versions(),
+            created_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        )
+        chosen = Model(regressor=candidate, meta=meta, training_data=combined)
+        message = (
+            f"Fine-tuned model accepted: on the held-out new data its error is "
+            f"{new_loss:.4g} against the base model's {base_loss:.4g} "
+            f"(scaled MSE, lower is better). {verdict.reason}"
+        )
+    else:
+        chosen = model
+        reasons = []
+        if not improved:
+            reasons.append(
+                f"on the held-out new data its error is {new_loss:.4g} against "
+                f"the base model's {base_loss:.4g} (scaled MSE, lower is "
+                "better), so it is not an improvement"
+            )
+        if not verdict.beats_baseline:
+            reasons.append(
+                "it does not beat a mean predictor on both angle and load "
+                f"(R² angle {metrics['r2_angle']:.3f} vs "
+                f"{outcome.baseline['r2_angle']:.3f}, R² load "
+                f"{metrics['r2_load']:.3f} vs {outcome.baseline['r2_load']:.3f})"
+            )
+        message = (
+            "Fine-tuned model rejected; the base model is returned unchanged: "
+            + "; and ".join(reasons)
+            + "."
+        )
+    return TrainResult(
+        model=chosen,
+        metrics=metrics,
+        baseline=dict(outcome.baseline),
+        verdict=verdict,
+        data_source=chosen.meta.data_source,
+        accepted=accepted,
+        message=message,
+        epochs_run=outcome.epochs_run,
+        duration_s=duration,
     )
 
 
@@ -576,7 +862,9 @@ def recommend(
     )
 
 
-def save_model(model: Model, folder: str | Path) -> Path:
+def save_model(
+    model: Model, folder: str | Path, *, include_training_data: bool = False
+) -> Path:
     """Save a model to a folder.
 
     Writes the tier's own files (``model.joblib`` for PCR; ``model.pt`` and
@@ -585,6 +873,13 @@ def save_model(model: Model, folder: str | Path) -> Path:
     Args:
         model: The model to save.
         folder: Destination folder; created if needed.
+        include_training_data: Also write the training data
+            (``training_matrix.csv``), so the loaded model can be fine-tuned
+            without supplying ``base_matrix``. Off by default: the folder
+            would then carry the bench data wherever it is copied. The data
+            hash is always recorded, so a matrix supplied later can be
+            checked either way. When False, a ``training_matrix.csv`` left in
+            ``folder`` by an earlier save is removed.
 
     Returns:
         The folder path.
@@ -596,6 +891,20 @@ def save_model(model: Model, folder: str | Path) -> Path:
     (folder / MODEL_META_FILE).write_text(
         json.dumps(model.meta.to_dict(), indent=2), encoding="utf-8"
     )
+    data_path = folder / TRAINING_DATA_FILE
+    if include_training_data:
+        if model.training_data is None:
+            raise AutoForkError(
+                "include_training_data=True, but this model does not carry "
+                "its training data (it was loaded from a folder saved "
+                "without it)."
+            )
+        model.training_data.data.to_csv(data_path, index=False)
+    elif data_path.exists():
+        # Re-saving into a folder that held a copy: leaving the old file would
+        # ship data the caller just declined to include, beside a model it may
+        # not even belong to.
+        data_path.unlink()
     return folder
 
 
@@ -621,7 +930,35 @@ def load_model(folder: str | Path) -> Model:
         raise FileNotFoundError(f"no {MODEL_META_FILE} in {folder}")
     meta = ModelMeta.from_dict(json.loads(meta_path.read_text(encoding="utf-8")))
     regressor = MODEL_TIERS[meta.tier].load(folder)
-    return Model(regressor=regressor, meta=meta)
+    return Model(
+        regressor=regressor, meta=meta, training_data=_stored_data(folder, meta)
+    )
+
+
+def _stored_data(folder: Path, meta: ModelMeta) -> Matrix | None:
+    """The training data saved beside a model, if any and if it is the right one."""
+    path = folder / TRAINING_DATA_FILE
+    if not path.is_file():
+        return None
+    try:
+        stored = _matrix_from_import(load_matrix_file(path), meta.data_source)
+    except MatrixError as exc:
+        warnings.warn(
+            f"{TRAINING_DATA_FILE} beside this model could not be read and is "
+            f"ignored: {exc}",
+            ModelVersionWarning,
+            stacklevel=3,
+        )
+        return None
+    if meta.data_hash and stored.data_hash != meta.data_hash:
+        warnings.warn(
+            f"{TRAINING_DATA_FILE} beside this model is not the data it was "
+            "trained on (hash mismatch) and is ignored.",
+            ModelVersionWarning,
+            stacklevel=3,
+        )
+        return None
+    return stored
 
 
 __all__ = [
@@ -640,6 +977,7 @@ __all__ = [
     "SyntheticDataWarning",
     "TargetError",
     "TrainResult",
+    "finetune",
     "generate_matrix",
     "load_matrix",
     "load_model",
