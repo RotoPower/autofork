@@ -35,11 +35,56 @@ print("CORE_ONLY_OK")
 """
 
 
+PUBLIC_API = """
+import tempfile, warnings
+import autofork
+
+envelope = autofork.Envelope(0.0, 60.0, 5.0, 0.0, 10.0, 2.0)
+target = [100.0 + 10.0 * k for k in range(10)]
+matrix = autofork.generate_matrix(envelope, target, seed=0)
+
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore", autofork.SyntheticDataWarning)
+    result = autofork.train(matrix)
+
+with tempfile.TemporaryDirectory() as folder:
+    model = autofork.load_model(autofork.save_model(result.model, folder))
+rec = autofork.recommend(model, target, envelope)
+assert rec.synthetic is True
+
+try:
+    autofork.train(matrix, "hybrid-mlp-cnn")
+except autofork.MissingExtraError as exc:
+    assert exc.extra == "hybrid", exc.extra
+else:
+    raise AssertionError("the hybrid tier trained without torch")
+
+try:
+    autofork.tune(matrix)
+except autofork.MissingExtraError as exc:
+    assert exc.extra == "tune", exc.extra
+else:
+    raise AssertionError("tune ran without optuna")
+
+loaded = sorted(name for name in BLOCKED if name in sys.modules)
+assert not loaded, loaded
+print("PUBLIC_API_OK")
+"""
+
+
 def test_core_trains_and_predicts_with_every_optional_package_blocked():
     result = run_blocked(TRAIN_AND_PREDICT)
 
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "CORE_ONLY_OK"
+
+
+def test_public_api_works_with_every_optional_package_blocked():
+    """Generate, train, save, load and recommend on the core install alone."""
+    result = run_blocked(PUBLIC_API)
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "PUBLIC_API_OK"
 
 
 def test_the_blocker_really_blocks():

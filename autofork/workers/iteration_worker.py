@@ -13,7 +13,7 @@ from PySide6.QtCore import QObject, Signal, Slot
 from autofork.core.envelope import Envelope, EnvelopeError
 from autofork.core.matrix import build_matrix
 from autofork.core.matrix_import import format_error_report, load_matrix_file
-from autofork.core.recommend import recommend
+from autofork.core.recommend import feature_range_of, recommend
 from autofork.core.strain import TargetError
 
 
@@ -35,6 +35,9 @@ class IterationWorker(QObject):
         self._model = None
         self._diagnostics = None
         self._envelope: Envelope | None = None
+        # Whether the active matrix came from generate_strain() rather than a
+        # file. Recorded on the recommendation; nothing on screen reads it.
+        self._synthetic = False
 
     @Slot(object, object, int)
     def generate_matrix(self, envelope: Envelope, target: list, seed: int) -> None:
@@ -43,6 +46,7 @@ class IterationWorker(QObject):
             df = build_matrix(envelope, target, seed)
             self._matrix = df
             self._envelope = envelope
+            self._synthetic = True
             self._model = None
             self._diagnostics = None
             self.progress.emit(100, "Matrix ready")
@@ -73,6 +77,7 @@ class IterationWorker(QObject):
         """Make an accepted import this worker's matrix, like a fresh sweep."""
         self._matrix = df
         self._envelope = envelope
+        self._synthetic = False
         self._model = None
         self._diagnostics = None
         self.matrix_adopted.emit(df)
@@ -91,7 +96,16 @@ class IterationWorker(QObject):
             if self._envelope is None:
                 self.failed.emit("No envelope available.", "envelope")
                 return
-            rec = recommend(self._model, target, self._envelope)
+            rec = recommend(
+                self._model,
+                target,
+                self._envelope,
+                synthetic=self._synthetic,
+                feature_range=(
+                    feature_range_of(self._matrix)
+                    if self._matrix is not None else None
+                ),
+            )
             self.predicted.emit(rec)
         except Exception as exc:  # noqa: BLE001
             self.failed.emit(str(exc), "")

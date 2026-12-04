@@ -44,3 +44,16 @@ def missing_extra(
     if missing != module:
         return exc
     return MissingExtraError(module, extra, feature)
+
+
+class MatrixError(AutoForkError, ValueError):
+    """A matrix cannot be used: a file that fails validation, or too few rows.
+
+    ``issues`` carries the individual problems (``ImportIssue`` objects with
+    ``message``, ``row`` and ``column``) when the error came from parsing a
+    file or a DataFrame; it is empty otherwise.
+    """
+
+    def __init__(self, message: str, issues=()) -> None:
+        self.issues = tuple(issues)
+        super().__init__(message)

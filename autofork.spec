@@ -35,6 +35,11 @@ hiddenimports = [
     "sklearn.utils._vector_sentinel",
     "sklearn.neighbors._partition_nodes",
     "openpyxl",
+    # The hybrid tier is imported lazily (torch is an optional extra of the
+    # library). The import is a literal statement PyInstaller can follow, so
+    # this is insurance, not the mechanism: a bundle without the hybrid tier
+    # would only fail when an engineer picks it in the Studio.
+    "autofork.core.model_hybrid",
 ]
 hiddenimports += collect_submodules("optuna")
 

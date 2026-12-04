@@ -11,13 +11,15 @@ import numbers
 from dataclasses import dataclass, replace
 from typing import Any, Literal
 
+from autofork.core.errors import AutoForkError
+
 PCR_TIER = "pcr"
 HYBRID_TIER = "hybrid-mlp-cnn"
 
 Kind = Literal["int", "float", "log_float", "choice"]
 
 
-class HyperparamError(ValueError):
+class HyperparamError(AutoForkError, ValueError):
     """Validation error carrying the offending field (NFR-4)."""
 
     def __init__(self, field: str, message: str) -> None:

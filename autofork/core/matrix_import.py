@@ -253,20 +253,34 @@ def load_matrix_file(path: Path) -> ImportResult:
     raw = _read_frame(path, issues)
     if raw is None:
         return ImportResult(None, None, issues, filename=path.name)
+    return parse_frame(raw, filename=path.name, issues=issues)
 
+
+def parse_frame(
+    raw: pd.DataFrame,
+    filename: str = "",
+    issues: list[ImportIssue] | None = None,
+) -> ImportResult:
+    """Validate an already-read table against the MATRIX_COLUMNS contract.
+
+    The half of `load_matrix_file` that does not touch the disk, so a caller
+    holding a DataFrame (the library's `Matrix.from_dataframe`) gets exactly the
+    checks, warnings and envelope guess a file would.
+    """
+    issues = [] if issues is None else issues
     found = _match_columns(raw, issues)
     if found is None:
-        return ImportResult(None, None, issues, filename=path.name)
+        return ImportResult(None, None, issues, filename=filename)
     if len(raw) == 0:
         issues.append(ImportIssue("error", "file has no data rows"))
-        return ImportResult(None, None, issues, filename=path.name)
+        return ImportResult(None, None, issues, filename=filename)
 
     data: dict[str, np.ndarray] = {}
     for name in REQUIRED_COLUMNS:
         data[name] = pd.to_numeric(
             raw[found[name.lower()]], errors="coerce").to_numpy(dtype=float)
     if not _validate_cells(raw, found, data, issues):
-        return ImportResult(None, None, issues, filename=path.name)
+        return ImportResult(None, None, issues, filename=filename)
 
     df = pd.DataFrame({"index": np.arange(len(raw)), **data},
                       columns=MATRIX_COLUMNS)
@@ -275,5 +289,5 @@ def load_matrix_file(path: Path) -> ImportResult:
     _collect_advisories(df, n_angle, issues)
     return ImportResult(
         df, derive_envelope(df), issues,
-        filename=path.name, n_angle_levels=n_angle, n_load_levels=n_load,
+        filename=filename, n_angle_levels=n_angle, n_load_levels=n_load,
     )

@@ -4,10 +4,12 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
+from autofork.core.errors import AutoForkError
+
 LOW_ROW_ADVISORY = 25  # rows below this are few for training; advisory only
 
 
-class EnvelopeError(ValueError):
+class EnvelopeError(AutoForkError, ValueError):
     """Validation error carrying the offending field name (NFR-4)."""
 
     def __init__(self, field: str, message: str) -> None:
