@@ -661,7 +661,7 @@ one implementation. See
 `docs/superpowers/specs/2026-08-10-matrix-import-design.md`.
 
 App icon (2026-08-10): the app carries the Rotopower helmet+gear mark —
-`autofork/assets/autofork.ico` (16–256 px, built from `assets/logo.png`, the
+`autofork/assets/autofork.ico` (16–256 px, built from `build_support/logo.png`, the
 original supplied logo). `apply_app_icon()` in `app.py` sets it once on the
 `QApplication`, so every top-level window inherits it, and first calls
 `SetCurrentProcessExplicitAppUserModelID("Rotopower.AutoFork")` — before any
@@ -670,7 +670,8 @@ shows Python's icon.
 
 **The .ico is a faithful resize of the supplied logo and nothing else**
 (user's explicit instruction, 2026-08-11: "jangan diganti apapun"). Rebuild it
-by resizing `logo.png` to 256/128/64/48/32/24/16 with LANCZOS — no alpha
+by resizing `build_support/logo.png` (kept out of the package since 2026-12-05:
+no code reads it, and everything under `autofork/` ships in the wheel) to 256/128/64/48/32/24/16 with LANCZOS — no alpha
 keying, no crop to content, no re-padding. The first version did all three:
 it keyed the white to alpha by luminance, cropped to the mark and padded ~7%,
 which read as a cleaner taskbar icon but was **not the mark as supplied**.
