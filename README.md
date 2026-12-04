@@ -5,6 +5,9 @@ The engineer describes the machine's envelope and the strain they want to hit;
 AutoFork sweeps the grid, trains a model on it, and recommends the angle and
 load to set.
 
+**Documentation:** <https://autofork-docs.pages.dev/> (quickstart, guides, safety
+and data contract, API reference).
+
 ## Demo
 
 [![AutoFork: target strain and envelope in, matrix generated, model trained, angle and load recommended](https://cdn.loom.com/sessions/thumbnails/98d33da4df0643679f4d0636b3f38779-f60643c9756d9c53.gif)](https://www.loom.com/share/98d33da4df0643679f4d0636b3f38779)
@@ -65,7 +68,8 @@ rec = autofork.recommend(result.model, target, matrix.envelope)
 `pip install autofork` installs the core (PCR tier). PyTorch, Optuna and the
 desktop app are the extras `hybrid`, `tune` and `gui`. The user documentation
 — quickstart, guides, safety and data contract, API reference — lives in
-`userdocs/` and is published as a site:
+`userdocs/` and is published at <https://autofork-docs.pages.dev/>. To build it
+locally:
 
 ```bash
 poetry install --only docs     # zensical + mkdocstrings-python, nothing else
