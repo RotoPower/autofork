@@ -21,7 +21,8 @@ without the window.
 
 ## Install
 
-AutoFork needs Python 3.12 or 3.13.
+AutoFork needs Python 3.12 or 3.13. It is published on
+[PyPI](https://pypi.org/project/autofork/).
 
 ```bash
 pip install autofork
