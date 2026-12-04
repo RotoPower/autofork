@@ -1,6 +1,10 @@
 # Copyright 2026 PT Rotopower
 # SPDX-License-Identifier: Apache-2.0
 """A missing extra says which extra to install, at the moment it is needed."""
+import importlib.util
+
+import pytest
+
 from tests.library.blocked import run_blocked
 
 HYBRID_WITHOUT_TORCH = """
@@ -94,6 +98,11 @@ def test_gui_command_without_matplotlib_names_the_gui_extra():
 
 def test_an_unrelated_missing_module_is_not_reported_as_a_missing_extra():
     """`pip install autofork[gui]` is the wrong advice for a real defect."""
+    # Only meaningful with the gui extra installed: without it the first
+    # missing module really is a GUI one, and the advice is correct.
+    # find_spec, not importorskip — this folder must not import PySide6.
+    if any(importlib.util.find_spec(name) is None for name in ("PySide6", "matplotlib")):
+        pytest.skip("needs the gui extra")
     result = run_blocked(RUN_THE_APP, blocked=("pandas",))
 
     assert result.returncode != 0
