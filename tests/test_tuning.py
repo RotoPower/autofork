@@ -193,9 +193,45 @@ def small_xy(n=60):
     return X, y
 
 
-def test_quick_tune_returns_a_schema_valid_proposal():
+@pytest.fixture(scope="module")
+def shared_search():
+    """One hybrid search, run once for every test that only reads its result.
+
+    Each of these tests used to repeat the identical call (seed 42, two
+    configurations: 400 epochs of training apiece). Nothing below mutates the
+    result, so one run serves them all. `seen` is what `on_trial` reported.
+    """
     X, y = small_xy()
-    result = quick_tune("hybrid-mlp-cnn", X, y, seed=42, n_configs=2)
+    seen = []
+    result = quick_tune(
+        "hybrid-mlp-cnn", X, y, seed=42, n_configs=2,
+        on_trial=lambda index, total, record: seen.append((index, total)),
+    )
+    return result, seen
+
+
+@pytest.fixture(scope="module")
+def tuned(shared_search):
+    return shared_search[0]
+
+
+def _narrowed_lr(low=1e-4, high=3e-4):
+    """The lr spec alone, tightened — a one-dimensional search space."""
+    lr = {s.name: s for s in searchable_specs("hybrid-mlp-cnn")}["lr"]
+    return (narrow(lr, low=low, high=high),)
+
+
+@pytest.fixture(scope="module")
+def narrowed_search():
+    """One search over the tightened lr range alone, shared the same way."""
+    X, y = small_xy()
+    return quick_tune(
+        "hybrid-mlp-cnn", X, y, seed=0, n_configs=4, specs=_narrowed_lr()
+    )
+
+
+def test_quick_tune_returns_a_schema_valid_proposal(tuned):
+    result = tuned
     assert isinstance(result, TuningResult)
     assert result.tier == "hybrid-mlp-cnn"
     assert validate_hyperparams("hybrid-mlp-cnn", result.hyperparams) == (
@@ -204,28 +240,23 @@ def test_quick_tune_returns_a_schema_valid_proposal():
     assert result.cancelled is False
 
 
-def test_quick_tune_walks_every_rung():
-    X, y = small_xy()
-    result = quick_tune("hybrid-mlp-cnn", X, y, seed=42, n_configs=2)
+def test_quick_tune_walks_every_rung(tuned):
+    result = tuned
     assert [trial.rung for trial in result.trials] == [1, 1, 2, 3]
     assert [trial.epochs for trial in result.trials] == [50, 50, 100, 200]
     assert all(isinstance(trial, TrialRecord) for trial in result.trials)
 
 
-def test_quick_tune_reports_each_trial_with_the_running_total():
-    X, y = small_xy()
-    seen = []
-    quick_tune(
-        "hybrid-mlp-cnn", X, y, seed=42, n_configs=2,
-        on_trial=lambda index, total, record: seen.append((index, total)),
-    )
+def test_quick_tune_reports_each_trial_with_the_running_total(shared_search):
+    _, seen = shared_search
     assert seen == [(1, 4), (2, 4), (3, 4), (4, 4)]
 
 
-def test_quick_tune_is_reproducible_under_the_same_seed():
+def test_quick_tune_is_reproducible_under_the_same_seed(tuned):
+    """A second, independent run against the shared one: same seed, same data."""
     X, y = small_xy()
-    a = quick_tune("hybrid-mlp-cnn", X, y, seed=7, n_configs=2)
-    b = quick_tune("hybrid-mlp-cnn", X, y, seed=7, n_configs=2)
+    a = tuned
+    b = quick_tune("hybrid-mlp-cnn", X, y, seed=42, n_configs=2)
     assert a.hyperparams == b.hyperparams
     assert [t.score for t in a.trials] == [t.score for t in b.trials]
 
@@ -243,25 +274,22 @@ def test_should_stop_ends_the_ladder_and_marks_the_result():
     )
 
 
-def test_no_trial_exceeds_its_rung_budget():
-    X, y = small_xy()
-    result = quick_tune("hybrid-mlp-cnn", X, y, seed=42, n_configs=2)
+def test_no_trial_exceeds_its_rung_budget(tuned):
+    result = tuned
     for trial in result.trials:
         assert 0 < trial.epochs_run <= trial.epochs
     assert result.units_run <= ladder_units(2)
 
 
-def test_the_proposal_carries_an_epoch_count_the_ladder_never_searched():
-    X, y = small_xy()
-    result = quick_tune("hybrid-mlp-cnn", X, y, seed=42, n_configs=2)
+def test_the_proposal_carries_an_epoch_count_the_ladder_never_searched(tuned):
+    result = tuned
     for trial in result.trials:
         assert "epochs" not in trial.hyperparams
     assert result.hyperparams["epochs"] == defaults_for("hybrid-mlp-cnn")["epochs"]
 
 
-def test_the_winning_score_is_the_best_score_seen():
-    X, y = small_xy()
-    result = quick_tune("hybrid-mlp-cnn", X, y, seed=42, n_configs=2)
+def test_the_winning_score_is_the_best_score_seen(tuned):
+    result = tuned
     assert result.score == min(trial.score for trial in result.trials)
 
 
@@ -271,26 +299,23 @@ def test_a_config_count_below_one_is_rejected():
         quick_tune("hybrid-mlp-cnn", X, y, seed=1, n_configs=0)
 
 
-def test_top_trials_are_ranked_best_first():
+def test_top_trials_are_ranked_best_first(tuned):
     """The skill's deliverable is metrics for the top configurations, not just
     the winner: one good score means nothing without the spread beside it."""
-    X, y = small_xy()
-    result = quick_tune("hybrid-mlp-cnn", X, y, seed=42, n_configs=2)
+    result = tuned
     top = top_trials(result, n=3)
     assert len(top) == 3
     assert [t.score for t in top] == sorted(t.score for t in top)
     assert top[0].score == result.score
 
 
-def test_top_trials_never_asks_for_more_than_it_has():
-    X, y = small_xy()
-    result = quick_tune("hybrid-mlp-cnn", X, y, seed=42, n_configs=2)
+def test_top_trials_never_asks_for_more_than_it_has(tuned):
+    result = tuned
     assert len(top_trials(result, n=99)) == len(result.trials)
 
 
-def test_a_trial_formats_as_one_readable_line():
-    X, y = small_xy()
-    result = quick_tune("hybrid-mlp-cnn", X, y, seed=42, n_configs=2)
+def test_a_trial_formats_as_one_readable_line(tuned):
+    result = tuned
     line = format_trial(result.trials[0])
     assert "lr=" in line
     assert "loss" in line
@@ -322,27 +347,15 @@ def test_tier_two_is_searchable_but_not_default():
         assert name not in default
 
 
-def _narrowed_lr(low=1e-4, high=3e-4):
-    """The lr spec alone, tightened — a one-dimensional search space."""
-    lr = {s.name: s for s in searchable_specs("hybrid-mlp-cnn")}["lr"]
-    return (narrow(lr, low=low, high=high),)
-
-
-def test_a_given_space_bounds_every_proposal():
-    X, y = small_xy()
-    result = quick_tune(
-        "hybrid-mlp-cnn", X, y, seed=0, n_configs=4, specs=_narrowed_lr()
-    )
+def test_a_given_space_bounds_every_proposal(narrowed_search):
+    result = narrowed_search
     for record in result.trials:
         assert 1e-4 <= record.hyperparams["lr"] <= 3e-4
 
 
-def test_a_given_space_fixes_every_parameter_it_omits():
+def test_a_given_space_fixes_every_parameter_it_omits(narrowed_search):
     """Parameters left out of `specs` are not searched at all."""
-    X, y = small_xy()
-    result = quick_tune(
-        "hybrid-mlp-cnn", X, y, seed=0, n_configs=4, specs=_narrowed_lr()
-    )
+    result = narrowed_search
     for record in result.trials:
         assert set(record.hyperparams) == {"lr"}
 
@@ -355,12 +368,9 @@ def test_no_space_means_the_default_space():
     assert searched == {spec.name for spec in search_specs("hybrid-mlp-cnn")}
 
 
-def test_the_result_records_the_space_it_searched():
+def test_the_result_records_the_space_it_searched(narrowed_search):
     """NFR-2: the space is an input now, so it has to be reproducible."""
-    X, y = small_xy()
-    result = quick_tune(
-        "hybrid-mlp-cnn", X, y, seed=0, n_configs=4, specs=_narrowed_lr()
-    )
+    result = narrowed_search
     assert result.search_space == {"lr": {"low": 1e-4, "high": 3e-4}}
     assert result.configs == 4
 

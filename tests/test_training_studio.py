@@ -271,11 +271,23 @@ def tune_once(dialog):
     dialog._start_tuning(direct=True)
 
 
+def small_search(dialog):
+    """One real search, over the smallest space there is.
+
+    For every test that needs *a* finished search and does not care which. A
+    bare `tune_once` on this fixture searches the hybrid tier's default space
+    (~70 configurations, ~8,000 epochs, about three minutes), and seventeen
+    tests did exactly that: 49 of the suite's 57 minutes.
+    """
+    small_space(dialog)
+    tune_once(dialog)
+
+
 def test_a_search_prefills_the_form(studio):
     """Read the result off the dialog, not off worker.tuned: the worker's
     thread affinity queues plain-callable listeners onto a thread these tests
     deliberately never start, so such a listener would never be called."""
-    tune_once(studio)
+    small_search(studio)
     assert studio.last_tuning_result is not None
     # Compared approximately on purpose: the form renders 6 significant
     # figures, so the engineer trains exactly what the field shows rather than
@@ -286,7 +298,7 @@ def test_a_search_prefills_the_form(studio):
 
 
 def test_a_search_reports_its_trials(studio):
-    tune_once(studio)
+    small_search(studio)
     trials = len(studio.last_tuning_result.trials)
     assert f"{trials} trials" in studio.tune_status.text()
 
@@ -294,7 +306,7 @@ def test_a_search_reports_its_trials(studio):
 def test_a_search_reports_its_best_configurations(studio):
     """The skill's deliverable: metrics for every configuration, not just the
     one that won. It moved out of the rail and into its own window."""
-    tune_once(studio)
+    small_search(studio)
     studio._show_results()
     table = studio._results_window.table
     assert table.rowCount() == len(studio.last_tuning_result.trials)
@@ -320,34 +332,34 @@ def test_the_search_report_leaves_the_rail_one_line(studio):
     label.setText("Search done")
     one_line = label.heightForWidth(RAIL_LABEL_WIDTH)
     assert one_line > 0
-    tune_once(studio)
+    small_search(studio)
     assert "\n" not in label.text()
     assert label.heightForWidth(RAIL_LABEL_WIDTH) == one_line
 
 
 def test_the_results_button_appears_only_once_there_is_a_search(studio):
     assert studio.btn_results.isVisible() is False
-    tune_once(studio)
+    small_search(studio)
     assert studio.btn_results.isVisibleTo(studio) is True
 
 
 def test_the_results_button_survives_training(studio):
     """The engineer re-reads the search precisely while judging the attempt
     that used it, so Train must not take the button away."""
-    tune_once(studio)
+    small_search(studio)
     train_once(studio)
     train_once(studio)
     assert studio.btn_results.isVisibleTo(studio) is True
 
 
 def test_reset_takes_the_results_button_away(studio):
-    tune_once(studio)
+    small_search(studio)
     studio.reset()
     assert studio.btn_results.isVisible() is False
 
 
 def test_the_results_window_is_built_once_and_reused(studio):
-    tune_once(studio)
+    small_search(studio)
     assert studio._results_window is None
     studio._show_results()
     first = studio._results_window
@@ -357,7 +369,7 @@ def test_the_results_window_is_built_once_and_reused(studio):
 
 def test_closing_the_studio_closes_the_results_window(studio):
     """A non-modal child outlives its parent's close unless told otherwise."""
-    tune_once(studio)
+    small_search(studio)
     studio._show_results()
     studio.close()
     assert studio._results_window.isVisible() is False
@@ -365,7 +377,7 @@ def test_closing_the_studio_closes_the_results_window(studio):
 
 def test_a_second_search_refills_the_open_window(studio):
     """The window is not rebuilt, so it has to be refilled."""
-    tune_once(studio)
+    small_search(studio)
     studio._show_results()
     small_space(studio)
     tune_once(studio)
@@ -376,20 +388,20 @@ def test_a_second_search_refills_the_open_window(studio):
 
 def test_a_search_does_not_count_as_an_attempt(studio):
     """Tuning proposes; the engineer still runs stage 3 (spec section 3)."""
-    tune_once(studio)
+    small_search(studio)
     assert studio.attempt_count == 0
     assert studio.attempts.table.rowCount() == 0
     assert studio.btn_use.isEnabled() is False
 
 
 def test_an_attempt_after_a_search_is_recorded_as_tuned(studio):
-    tune_once(studio)
+    small_search(studio)
     train_once(studio)
     assert studio.selected_attempt_record.source == "tuned"
 
 
 def test_the_attempt_after_that_is_manual_again(studio):
-    tune_once(studio)
+    small_search(studio)
     train_once(studio)
     train_once(studio)
     assert studio.selected_attempt_record.source == "manual"
@@ -436,7 +448,7 @@ def test_no_probe_runs_while_the_window_is_unshown(studio):
 
 
 def test_reset_clears_the_tuning_status(studio):
-    tune_once(studio)
+    small_search(studio)
     studio.reset()
     assert studio.tune_status.text() == ""
 
@@ -451,7 +463,8 @@ def test_switching_tier_reunits_the_chart_and_clears_the_rate(qtbot):
 
 def test_a_finished_search_hands_back_single_values(studio):
     """The toggle flips off so Train always reads single values, never a mode."""
-    studio.model_panel.set_tuning(True)
+    tick_only(studio, "lr")
+    assert "lr_low" in studio.model_panel.editors
     tune_once(studio)
     assert studio.model_panel.tuning is False
     assert "lr" in studio.model_panel.editors
@@ -501,11 +514,19 @@ def test_a_rejected_range_leaves_the_dialog_idle(studio):
 
 def test_a_search_started_with_the_toggle_off_opens_it_first(studio):
     """The verdict banner's plateau advice launches a search in one click. With
-    the toggle off there is no space to search, so the toggle has to open."""
+    the toggle off there is no space to search, so the toggle has to open.
+
+    Asserted on what the worker is handed, like the closed-toggle test below:
+    the space the toggle opens over is the tier default, ~70 configurations,
+    and running it cost this test three minutes to check one argument.
+    """
     assert studio.model_panel.tuning is False
+    sent = []
+    studio.worker.tune = lambda *args: sent.append(args)
     studio._start_tuning(direct=True, from_banner=True)
-    assert studio.last_tuning_result is not None
-    assert studio.last_tuning_result.search_space
+    assert studio.model_panel.tuning is True
+    _matrix, _tier, _seed, _n_configs, specs, _fixed = sent[0]
+    assert specs  # a real space, not the None a closed toggle sends
 
 
 def test_a_closed_toggle_searches_the_tier_default(studio):
@@ -637,8 +658,7 @@ def test_train_is_disabled_while_the_form_is_a_search_space(studio):
 
 def test_train_re_enables_when_a_search_hands_back_values(studio):
     """_on_tuned closes the toggle, so the winner is trainable immediately."""
-    studio.model_panel.set_tuning(True)
-    tune_once(studio)
+    small_search(studio)
     assert studio.btn_train.isEnabled() is True
 
 
