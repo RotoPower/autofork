@@ -99,3 +99,24 @@ def test_an_unrelated_missing_module_is_not_reported_as_a_missing_extra():
     assert result.returncode != 0
     assert "autofork[gui]" not in result.stderr
     assert "Traceback" in result.stderr
+
+
+# python-dateutil 4.0 dropped six, so a fresh install has none. The stand-in
+# dateutil modules keep the check independent of which dateutil is installed
+# here: an older one would itself fail to import with six blocked.
+PRELOAD_WITHOUT_SIX = """
+import sys, types
+for name in ("dateutil", "dateutil.rrule", "dateutil.tz"):
+    sys.modules[name] = types.ModuleType(name)
+from autofork.import_bootstrap import preload_six_consumers
+preload_six_consumers()
+preload_six_consumers()
+print("preloaded")
+"""
+
+
+def test_the_import_guard_tolerates_an_install_without_six():
+    result = run_blocked(PRELOAD_WITHOUT_SIX, blocked=("six",))
+
+    assert result.returncode == 0, result.stderr
+    assert "preloaded" in result.stdout
