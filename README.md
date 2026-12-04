@@ -1,12 +1,17 @@
 # AutoFork
 
-Desktop analysis and recommendation app for a front-fork durability test bench.
+[![PyPI version](https://img.shields.io/pypi/v/autofork)](https://pypi.org/project/autofork/)
+
+Analysis and recommendation for a front-fork durability test bench, as a
+desktop app and as a Python library (`pip install autofork`).
 The engineer describes the machine's envelope and the strain they want to hit;
 AutoFork sweeps the grid, trains a model on it, and recommends the angle and
 load to set.
 
 **Documentation:** <https://autofork-docs.pages.dev/> (quickstart, guides, safety
 and data contract, API reference).
+
+**PyPI:** <https://pypi.org/project/autofork/>
 
 ## Demo
 
@@ -65,7 +70,8 @@ result = autofork.train(matrix)
 rec = autofork.recommend(result.model, target, matrix.envelope)
 ```
 
-`pip install autofork` installs the core (PCR tier). PyTorch, Optuna and the
+`pip install autofork` installs the core (PCR tier) from
+[PyPI](https://pypi.org/project/autofork/). PyTorch, Optuna and the
 desktop app are the extras `hybrid`, `tune` and `gui`. The user documentation
 — quickstart, guides, safety and data contract, API reference — lives in
 `userdocs/` and is published at <https://autofork-docs.pages.dev/>. To build it
