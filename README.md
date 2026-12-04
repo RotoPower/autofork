@@ -50,6 +50,31 @@ Deliberate project decisions, not gaps:
 - **No calibration** — raw-to-engineering-unit conversion belongs to the PLC
   and the signal conditioner.
 
+## Use it as a library
+
+The same core is importable, without the window:
+
+```python
+import autofork
+
+matrix = autofork.load_matrix("bench.csv")
+result = autofork.train(matrix)
+rec = autofork.recommend(result.model, target, matrix.envelope)
+```
+
+`pip install autofork` installs the core (PCR tier). PyTorch, Optuna and the
+desktop app are the extras `hybrid`, `tune` and `gui`. The user documentation
+— quickstart, guides, safety and data contract, API reference — lives in
+`userdocs/` and is published as a site:
+
+```bash
+poetry install --only docs     # zensical + mkdocstrings-python, nothing else
+poetry run zensical serve      # live preview on localhost:8000
+poetry run zensical build      # writes ./site
+```
+
+The library recommends; the caller's system acts. It never talks to hardware.
+
 ## Dev
 
 Needs Python 3.12 or 3.13, Poetry 2.x, and Windows (see the note on macOS
@@ -126,6 +151,8 @@ Notes:
 | `PRD.md` | requirements and milestones |
 | `DESIGN.md` | design tokens and the UI language |
 | `CLAUDE.md` | architecture, and the reasoning behind each decision |
-| `docs/superpowers/specs/` | one design doc per change, dated |
+| `userdocs/` | the published user documentation (config: `zensical.toml`) |
+| `CHANGELOG.md` | what changed in each release |
+| `docs/superpowers/specs/` | one design doc per change, dated — internal, never published |
 
 MIT licensed — see `LICENSE`.

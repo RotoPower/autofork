@@ -27,7 +27,7 @@ from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
 from importlib import metadata
 from pathlib import Path
-from typing import Any, Callable, Literal
+from typing import TYPE_CHECKING, Any, Callable, Literal
 
 import numpy as np
 import pandas as pd
@@ -58,6 +58,9 @@ from autofork.core.recommend import Recommendation, feature_range_of
 from autofork.core.recommend import recommend as _core_recommend
 from autofork.core.strain import TargetError, validate_target
 from autofork.core.training import ConvergenceVerdict, EpochCallback, EpochUpdate
+
+if TYPE_CHECKING:  # optuna is an optional extra; never import it for a type
+    from autofork.core.tuning import TuningResult
 
 DataSource = Literal["measured", "synthetic"]
 
@@ -341,7 +344,7 @@ class Model:
         """True when the model was trained on synthetic data."""
         return self.meta.data_source == "synthetic"
 
-    def predict(self, X) -> np.ndarray:
+    def predict(self, X: Any) -> np.ndarray:
         """Predict ``[angle, load]`` for rows of ten gauge readings.
 
         Args:
@@ -764,7 +767,7 @@ def tune(
     fixed: dict | None = None,
     on_trial: Callable[[int, int, Any], None] | None = None,
     should_stop: Callable[[], bool] | None = None,
-):
+) -> "TuningResult":
     """Search for good hyperparameters. Needs ``autofork[tune]``.
 
     Returns a proposal, not a model: pass ``result.hyperparams`` to

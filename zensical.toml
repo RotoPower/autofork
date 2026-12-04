@@ -1,0 +1,105 @@
+# Documentation site for the AutoFork library.
+#
+#     poetry install --only docs      # zensical + mkdocstrings-python, nothing else
+#     poetry run zensical build       # writes ./site
+#     poetry run zensical serve       # live preview on localhost:8000
+#
+# Content lives in userdocs/. The docs/ folder holds internal design specs and
+# plans and is never published.
+#
+# The build needs neither torch nor Qt: mkdocstrings reads the source
+# statically (griffe) and never imports the package.
+
+[project]
+site_name = "AutoFork"
+site_description = "Train, fine-tune and query a model that maps ten strain-gauge readings to a front-fork bench setting."
+site_url = "https://autofork-docs.pages.dev/"
+site_author = "PT Rotopower"
+copyright = "&copy; 2026 PT Rotopower &middot; Apache License 2.0"
+docs_dir = "userdocs"
+site_dir = "site"
+
+nav = [
+  { "Getting started" = "index.md" },
+  { "Quickstart" = "quickstart.md" },
+  { "Guides" = [
+    { "Bench data format" = "guides/bench-data.md" },
+    { "Choosing a model tier" = "guides/choosing-a-tier.md" },
+    { "Hyperparameters and tuning" = "guides/tuning.md" },
+    { "Fine-tuning" = "guides/fine-tuning.md" },
+    { "Envelope and snapping" = "guides/envelope.md" },
+    { "Reading the metrics" = "guides/metrics.md" },
+    { "Saving and loading models" = "guides/model-files.md" },
+  ] },
+  { "Safety and data contract" = "safety.md" },
+  { "Limitations" = "limitations.md" },
+  { "API reference" = "reference.md" },
+  { "Changelog" = "changelog.md" },
+]
+
+[project.theme]
+language = "en"
+features = [
+  "content.code.copy",
+  "content.code.select",
+  "content.tooltips",
+  "navigation.footer",
+  "navigation.instant",
+  "navigation.path",
+  "navigation.sections",
+  "navigation.top",
+  "navigation.tracking",
+  "search.highlight",
+  "toc.follow",
+]
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
+scheme = "default"
+toggle.icon = "lucide/sun"
+toggle.name = "Switch to dark mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+toggle.icon = "lucide/moon"
+toggle.name = "Switch to light mode"
+
+[project.markdown_extensions]
+admonition = {}
+attr_list = {}
+def_list = {}
+footnotes = {}
+md_in_html = {}
+tables = {}
+toc.permalink = true
+pymdownx.details = {}
+pymdownx.highlight.anchor_linenums = true
+pymdownx.highlight.pygments_lang_class = true
+pymdownx.inlinehilite = {}
+pymdownx.superfences = {}
+# The Changelog page includes the repository's CHANGELOG.md, so there is one
+# changelog and it cannot drift from the published one.
+pymdownx.snippets.base_path = ["."]
+pymdownx.snippets.check_paths = true
+
+[project.plugins.mkdocstrings]
+default_handler = "python"
+
+[project.plugins.mkdocstrings.handlers.python]
+paths = ["."]
+
+[project.plugins.mkdocstrings.handlers.python.options]
+docstring_style = "google"
+docstring_section_style = "table"
+heading_level = 3
+show_root_heading = true
+show_root_full_path = false
+show_source = false
+show_signature_annotations = true
+separate_signature = true
+signature_crossrefs = true
+merge_init_into_class = true
+show_symbol_type_heading = true
+members_order = "source"
+show_bases = false

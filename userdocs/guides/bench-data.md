@@ -1,0 +1,80 @@
+# Bench data format
+
+`autofork.load_matrix(path)` reads a `.csv` or `.xlsx` file. For a workbook,
+only the first sheet is read.
+
+## Columns
+
+| Column | Meaning | Unit |
+|---|---|---|
+| `angle` | Fork angle the bench was set to | degrees |
+| `load` | Load the bench applied | kN |
+| `SG1` .. `SG10` | Reading of each strain gauge | microstrain |
+
+- Column names are matched without regard to case or surrounding spaces.
+- Columns may be in any order.
+- Extra columns are ignored, and listed in `matrix.notes`.
+- An `index` column is optional and is regenerated on load.
+
+```text
+angle,load,SG1,SG2,SG3,SG4,SG5,SG6,SG7,SG8,SG9,SG10
+0,0,18.2,20.5,22.9,25.1,27.4,29.8,32.0,34.3,36.7,38.9
+0,2,31.6,35.4,39.3,43.2,47.0,50.9,54.8,58.6,62.5,66.4
+5,0,18.9,21.3,23.6,26.0,28.3,30.7,33.0,35.4,37.7,40.1
+```
+
+## What must be true
+
+Every cell in the twelve required columns must be a finite number. A file that
+breaks this is refused with a `MatrixError`:
+
+```python
+import autofork
+
+try:
+    matrix = autofork.load_matrix("bench.csv")
+except autofork.MatrixError as error:
+    print(error)                 # names each row and column, up to ten lines
+    for issue in error.issues:   # every problem, individually
+        print(issue.row, issue.column, issue.message)
+```
+
+Row numbers match the spreadsheet: the header is row 1.
+
+## What produces a warning
+
+These do not stop the load. They are returned in `matrix.warnings`:
+
+| Condition | Why it matters |
+|---|---|
+| Fewer than 10 rows | Training refuses a matrix this small. |
+| Fewer than 4 distinct angle levels | Whole angle levels cannot be held out for scoring, so the scores fall back to a weaker random split. |
+| Uneven spacing between levels | The envelope guess may be wrong. Check it. |
+| Values that jitter around a level | Readings such as 29.98 and 30.02 are kept as they are, not merged. |
+
+**Values are stored exactly as read.** The library never rounds, snaps or
+averages your data.
+
+## The envelope guess
+
+`matrix.envelope` holds the angle and load range found in the file, with an
+increment estimated from the spacing between levels. The range is exact. The
+increment is a guess — check it before passing the envelope to `recommend`,
+or build your own `Envelope` from the settings the machine can really take.
+
+## Gauge order is part of the data
+
+`SG1` .. `SG10` must mean the same ten physical gauge positions in every file
+you ever use with a model — the training file, a fine-tuning file, and every
+target you ask a recommendation for. The library cannot detect a swapped
+column. See [Safety and data contract](../safety.md).
+
+## Data you already hold in memory
+
+```python
+matrix = autofork.Matrix.from_dataframe(frame, source="measured")
+```
+
+`source` is required and is never guessed. Use `"measured"` for bench data and
+`"synthetic"` for anything generated or simulated. The same checks apply as
+for a file.
