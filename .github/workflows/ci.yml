@@ -30,9 +30,6 @@ jobs:
       matrix:
         os: [windows-latest, ubuntu-latest]
         python: ["3.12", "3.13"]
-    env:
-      # No display on a runner: Qt draws to memory instead.
-      QT_QPA_PLATFORM: offscreen
 
     steps:
       - uses: actions/checkout@v4
@@ -52,6 +49,21 @@ jobs:
             libfontconfig1 libxcb-cursor0 libxcb-icccm4 libxcb-image0 \
             libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 \
             libxcb-xinerama0 libxcb-xfixes0
+
+      # A Linux runner has no display, so Qt draws to memory. Linux only: on
+      # Windows the offscreen platform has no system fonts and measures text
+      # at roughly twice its real width, which fails every pixel-width test
+      # for a reason the shipped app never meets.
+      - name: Use the offscreen Qt platform
+        if: runner.os == 'Linux'
+        run: echo "QT_QPA_PLATFORM=offscreen" >> "$GITHUB_ENV"
+
+      # The Windows runner's desktop is 1024x768; the widest window under test
+      # is 1200 px and clamps itself to the screen.
+      - name: Give the Windows desktop a realistic resolution
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
 
       - name: Install Poetry
         run: pipx install poetry==2.4.1
