@@ -35,9 +35,11 @@ import pandas as pd
 from autofork.core.envelope import Envelope, EnvelopeError
 from autofork.core.errors import AutoForkError, MatrixError, MissingExtraError
 from autofork.core.hyperparams import (
+    HYBRID_TIER,
     PCR_TIER,
     HyperparamError,
     HyperparamSpec,
+    specs_for,
 )
 from autofork.core.matrix import MATRIX_COLUMNS, SG_COLUMNS, build_matrix
 from autofork.core.matrix_import import (
@@ -908,31 +910,187 @@ def save_model(
     return folder
 
 
+# The package whose version decides whether each tier's saved file reloads
+# faithfully: a PCR model is a pickled scikit-learn pipeline, a hybrid model a
+# torch state_dict.
+_TIER_RUNTIME = {PCR_TIER: "scikit-learn", HYBRID_TIER: "torch"}
+RUN_META_FILE = "run_meta.json"
+RUN_MATRIX_FILE = "matrix.csv"
+
+
+def _major_minor(version: str | None) -> tuple[str, ...] | None:
+    if not version:
+        return None
+    return tuple(version.split("+")[0].split(".")[:2])
+
+
+def _warn_on_version_drift(meta: ModelMeta) -> None:
+    """Warn when the tier's runtime differs in major.minor from the saved one.
+
+    A patch release is expected to load a model unchanged; a minor release of
+    scikit-learn makes no such promise about pickles, and says so itself.
+    """
+    package = _TIER_RUNTIME.get(meta.tier)
+    saved = (meta.versions or {}).get(package) if package else None
+    current = _installed_versions().get(package) if package else None
+    if not saved or not current:
+        return
+    if _major_minor(saved) != _major_minor(current):
+        warnings.warn(
+            f"This model was saved with {package} {saved}; {package} {current} "
+            "is installed. It may fail to load or predict differently. "
+            f"Retrain it, or install {package} {'.'.join(_major_minor(saved))}.",
+            ModelVersionWarning,
+            stacklevel=3,
+        )
+
+
+def _folder_tier(folder: Path, run_meta: dict) -> str:
+    """The tier of a folder with no model_meta.json, from what else is there."""
+    recorded = run_meta.get("model_tier")
+    if recorded in MODEL_TIERS:
+        return recorded
+    if (folder / "model.pt").is_file():
+        return HYBRID_TIER
+    if (folder / "model.joblib").is_file():
+        return PCR_TIER
+    raise FileNotFoundError(
+        f"no model in {folder}: expected {MODEL_META_FILE}, or the model files "
+        "of a run folder (model.joblib, or model.pt with model_arch.json)"
+    )
+
+
+def _regressor_hyperparams(tier: str, regressor) -> dict:
+    """Hyperparameters read back off a fitted regressor.
+
+    The hybrid tier keeps its full dict; PCR keeps one attribute per
+    hyperparameter. A pickle older than a hyperparameter simply lacks the
+    attribute, and the schema default then stands in for it — which is what
+    that model was in fact built with.
+    """
+    stored = getattr(regressor, "hp", None)
+    if stored:
+        return dict(stored)
+    return {
+        spec.name: getattr(regressor, spec.name)
+        for spec in specs_for(tier)
+        if hasattr(regressor, spec.name)
+    }
+
+
+def _reconstructed_meta(folder: Path, tier: str, regressor, run_meta: dict) -> ModelMeta:
+    """Best-effort metadata for a model saved without any.
+
+    Run folders written by the desktop app hold `run_meta.json` and the
+    training `matrix.csv`, which recover the seed, the data source, the data
+    hash and the per-gauge training range. Anything else stays empty rather
+    than guessed — except the data source, which falls back to "synthetic":
+    an unknown model must not be presented as trained on measured data.
+    """
+    kind = (run_meta.get("source") or {}).get("kind")
+    source: DataSource = "measured" if kind == "imported" else "synthetic"
+    data_hash, n_rows, feature_range = "", int(run_meta.get("matrix_rows") or 0), None
+    matrix_path = folder / RUN_MATRIX_FILE
+    if matrix_path.is_file():
+        result = load_matrix_file(matrix_path)
+        if not result.errors:
+            data_hash = _hash_matrix(result.df)
+            n_rows = len(result.df)
+            feature_range = feature_range_of(result.df)
+    return ModelMeta(
+        model_id=f"legacy-{run_meta.get('run_id') or folder.name}",
+        tier=tier,
+        hyperparameters=_json_safe(_regressor_hyperparams(tier, regressor)),
+        seed=int(run_meta.get("seed", getattr(regressor, "seed", 0)) or 0),
+        data_source=source,
+        data_hash=data_hash,
+        n_rows=n_rows,
+        feature_range=feature_range,
+        lineage={"kind": "reconstructed"},
+        versions={},
+        created_at=str(run_meta.get("created_at") or ""),
+    )
+
+
 def load_model(folder: str | Path) -> Model:
-    """Load a model saved by :func:`save_model`.
+    """Load a model from a folder.
+
+    Reads folders written by :func:`save_model`, and run folders written by
+    the AutoFork desktop app (which have no ``model_meta.json``).
 
     A PCR model is a pickle (``model.joblib``): loading one executes code from
     the file. **Only load model folders you trust.**
 
     Args:
-        folder: A folder written by :func:`save_model`.
+        folder: The model folder.
 
     Returns:
-        The model with its metadata.
+        The model with its metadata. For a folder without ``model_meta.json``
+        the metadata is reconstructed from what the folder holds
+        (``meta.lineage["kind"] == "reconstructed"``); it has no library
+        versions, and its data source is ``"synthetic"`` unless the run
+        recorded an imported matrix.
 
     Raises:
-        FileNotFoundError: The folder holds no model metadata.
+        FileNotFoundError: The folder holds no model.
+        AutoForkError: The model file was written by a version of AutoFork and
+            cannot be read by this one. Retrain it.
+        ValueError: A hybrid model from before the tier moved to Conv1d.
         MissingExtraError: The model's tier needs an extra that is not installed.
+
+    Warns:
+        ModelVersionWarning: The folder has no ``model_meta.json``, or the
+            model was saved with a different major.minor version of
+            scikit-learn (PCR) or torch (hybrid).
     """
     folder = Path(folder)
     meta_path = folder / MODEL_META_FILE
-    if not meta_path.is_file():
-        raise FileNotFoundError(f"no {MODEL_META_FILE} in {folder}")
-    meta = ModelMeta.from_dict(json.loads(meta_path.read_text(encoding="utf-8")))
-    regressor = MODEL_TIERS[meta.tier].load(folder)
-    return Model(
-        regressor=regressor, meta=meta, training_data=_stored_data(folder, meta)
+    if meta_path.is_file():
+        meta = ModelMeta.from_dict(json.loads(meta_path.read_text(encoding="utf-8")))
+        _warn_on_version_drift(meta)
+        regressor = _load_regressor(folder, meta.tier)
+        return Model(
+            regressor=regressor, meta=meta, training_data=_stored_data(folder, meta)
+        )
+
+    run_meta_path = folder / RUN_META_FILE
+    run_meta = (
+        json.loads(run_meta_path.read_text(encoding="utf-8"))
+        if run_meta_path.is_file()
+        else {}
     )
+    tier = _folder_tier(folder, run_meta)
+    regressor = _load_regressor(folder, tier)
+    meta = _reconstructed_meta(folder, tier, regressor, run_meta)
+    missing = [] if meta.feature_range else ["the training range"]
+    warnings.warn(
+        f"{folder} has no {MODEL_META_FILE}: it was not saved by "
+        "autofork.save_model. The model is loaded, but the library versions it "
+        "was trained with are unknown, so it cannot be checked against the "
+        "installed ones"
+        + ("".join(f", and {item} is unknown" for item in missing))
+        + f". Its data is treated as {meta.data_source}. Save it again with "
+        "save_model to give it metadata.",
+        ModelVersionWarning,
+        stacklevel=2,
+    )
+    return Model(regressor=regressor, meta=meta)
+
+
+def _load_regressor(folder: Path, tier: str):
+    """The tier's own loader, with an unreadable pickle reported by name."""
+    try:
+        regressor = MODEL_TIERS[tier].load(folder)
+    except (AttributeError, ModuleNotFoundError, ImportError) as exc:
+        if isinstance(exc, MissingExtraError):
+            raise
+        raise AutoForkError(
+            f"The model in {folder} was written by a version of AutoFork or "
+            f"its dependencies that this one cannot read ({exc}). Retrain it."
+        ) from exc
+    if not hasattr(regressor, "predict"):
+        raise AutoForkError(f"The file in {folder} does not hold a model.")
+    return regressor
 
 
 def _stored_data(folder: Path, meta: ModelMeta) -> Matrix | None:
