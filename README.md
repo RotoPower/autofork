@@ -127,7 +127,7 @@ poetry run pyinstaller autofork.spec --noconfirm
 Produces `dist/AutoFork/AutoFork.exe` (onedir, ~690 MB — torch and Qt). Ship
 the whole `dist/AutoFork` folder; the exe does not run without its `_internal`
 sibling. Pushing a `v*` tag builds and publishes the same zip through
-`.github/workflows/build-windows.yml`.
+`.github/workflows/release.yml`.
 
 Set `AUTOFORK_CONSOLE=1` before building to keep a console window attached. The
 windowed build discards stderr, so this is the only way to see a traceback from

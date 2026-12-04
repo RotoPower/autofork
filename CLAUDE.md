@@ -847,8 +847,12 @@ suite**. Both files ship in the wheel, the sdist and the bundle.
 
 **CI exists for the first time.** `ci.yml` runs the full suite on Windows and
 Ubuntu × Python 3.12/3.13, plus a core-only job (`pip install .`, no extras)
-on `tests/library`. `build-windows.yml` on a `v*` tag additionally attaches
-the wheel and sdist. **The docs are not deployed from Actions**: Cloudflare
+on `tests/library`. `release.yml` (named `build-windows.yml` until 2026-12-05) on a
+`v*` tag additionally attaches the wheel and sdist, and uploads both to PyPI by
+Trusted Publishing (job `pypi`, environment `pypi`) — only when the exe build
+also succeeded, because a PyPI version number cannot be reused. **The file and
+environment names are registered on pypi.org; renaming either breaks the
+upload until the publisher there is updated.** **The docs are not deployed from Actions**: Cloudflare
 Pages (`autofork-docs`) is connected to the repository, publishes `main` on
 every push and previews every other branch (user's choice, 2026-12-04, over
 the wrangler deploy this first shipped with — two deployers would have

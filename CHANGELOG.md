@@ -53,8 +53,8 @@ The first version published as a library.
   (Optuna) and `autofork[gui]` (PySide6, matplotlib). A missing extra raises
   `MissingExtraError` naming the extra to install.
 - **Releases.** Each tagged release carries the wheel and the sdist beside
-  the Windows bundle, and CI tests the core-only install on Windows and Linux
-  under Python 3.12 and 3.13.
+  the Windows bundle and uploads both to PyPI, and CI tests the core-only
+  install on Windows and Linux under Python 3.12 and 3.13.
 - **Error base class.** `AutoForkError`, shared by `MatrixError`,
   `EnvelopeError`, `TargetError`, `HyperparamError` and `MissingExtraError`.
 
