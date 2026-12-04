@@ -1,8 +1,10 @@
-name: Docs preview
+name: Docs
 
-# On every pull request: check the Quickstart still runs, build the site, and
-# publish a preview at https://<branch>.autofork-docs.pages.dev. The production
-# site is deployed from release tags, by build-windows.yml.
+# On every pull request: check the Quickstart still runs and the site still
+# builds. Nothing is deployed from here. Cloudflare Pages is connected to this
+# repository: it publishes main to https://autofork-docs.pages.dev and gives
+# every other branch its own preview, using the build command in its project
+# settings (pip install -r docs-requirements.txt && zensical build).
 on:
   pull_request:
   workflow_dispatch:
@@ -15,14 +17,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  preview:
+  build:
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    env:
-      # Secrets are not passed to pull requests from forks. Reading them into
-      # the environment lets the deploy step skip itself instead of failing.
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
 
     steps:
       - uses: actions/checkout@v4
@@ -38,25 +35,9 @@ jobs:
           python -m pip install . pytest
           python -m pytest tests/library/test_docs_quickstart.py -q
 
-      - name: Install Poetry
-        run: pipx install poetry==2.4.1
-
-      # Only the docs group, and not the package itself: mkdocstrings reads the
-      # source statically, so the build needs neither torch nor Qt.
-      - name: Install the docs toolchain
-        run: poetry install --only docs --no-root --no-interaction
-
-      - name: Build
-        run: poetry run zensical build
-
-      - name: Deploy the preview
-        if: env.CLOUDFLARE_API_TOKEN != '' && github.event_name == 'pull_request'
-        uses: cloudflare/wrangler-action@v3
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: pages deploy site --project-name=autofork-docs --branch=${{ github.head_ref }}
-
-      - name: Explain a skipped preview
-        if: env.CLOUDFLARE_API_TOKEN == ''
-        run: echo "::notice::Docs built, but no preview was deployed - the Cloudflare secrets are not available to this run."
+      # The same file and command Cloudflare uses, so a build that breaks
+      # there breaks here first, on the pull request.
+      - name: Build the site as Cloudflare does
+        run: |
+          python -m pip install -r docs-requirements.txt
+          zensical build

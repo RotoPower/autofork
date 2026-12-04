@@ -1,0 +1,5 @@
+# What Cloudflare Pages installs to build the documentation site. Its build
+# command is: pip install -r docs-requirements.txt && zensical build
+# Keep in step with [tool.poetry.group.docs.dependencies] in pyproject.toml.
+zensical>=0.1.5,<0.2
+mkdocstrings-python>=2.0.11,<3
