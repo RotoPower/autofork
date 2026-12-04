@@ -5,6 +5,9 @@
 Nothing here runs a search: the window renders whatever `set_result` is handed,
 which is exactly what makes it testable without one.
 """
+import sys
+
+import pytest
 from PySide6.QtCore import Qt
 
 from autofork.core.hyperparams import specs_for
@@ -350,6 +353,10 @@ def test_no_column_is_squeezed_narrower_than_its_own_header(qtbot):
             assert clipped_headers(dialog, tier) == [], f"{tier} at {width} px"
 
 
+@pytest.mark.skipif(
+    sys.platform != "win32",
+    reason="measures real columns against the screen; a CI runner's virtual screen is narrower than the columns",
+)
 def test_the_window_opens_wide_enough_for_a_full_search_space(qtbot):
     """A window that always scrolls on the case it exists for is a window sized
     for a different case. The full PCR space is 11 columns; the default was
