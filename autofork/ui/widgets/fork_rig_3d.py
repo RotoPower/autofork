@@ -1,4 +1,4 @@
-# Copyright 2026 PT Rotopower
+# Copyright 2026 RotoPower
 # SPDX-License-Identifier: Apache-2.0
 """3D front fork rig posed at the recommendation — PRD section 10 / M6.
 

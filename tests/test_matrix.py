@@ -1,4 +1,4 @@
-# Copyright 2026 PT Rotopower
+# Copyright 2026 RotoPower
 # SPDX-License-Identifier: Apache-2.0
 import pandas as pd
 from autofork.core.envelope import Envelope

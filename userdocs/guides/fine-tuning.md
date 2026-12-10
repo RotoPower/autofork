@@ -9,7 +9,7 @@ starting again. The main use is this:
 ```python
 import autofork
 
-# Somewhere with lots of data:
+# Somewhere with lots of data (envelope and reference as in the Quickstart):
 synthetic = autofork.generate_matrix(envelope, reference, seed=0)
 pretrained = autofork.train(synthetic).model
 autofork.save_model(pretrained, "pretrained", include_training_data=True)
@@ -54,13 +54,13 @@ with the base model's hyperparameters. It therefore **needs the base data**.
 | `freeze_conv` | `False` | Hold the convolution branch fixed; adapt only the dense branch and the head. Worth trying when the new set is very small. |
 | `replay_fraction` | `0.3` | Share of the fine-tuning set drawn from the base data, so the model does not forget what it knew. `0` disables it. |
 
+These four options are ignored for PCR.
+
 The hybrid model keeps the base model's input and output scaling. The new
 data is read on the same scale the weights were trained at.
 
 A hybrid model can be fine-tuned without its base data — the weights carry
 what the base data taught — but then nothing is replayed.
-
-These four options are ignored for PCR.
 
 ## Supplying the base data
 
@@ -83,9 +83,10 @@ than silently used.
 
 ## How much new data
 
-At least 10 rows, and at least 4 distinct angle levels so that whole levels can
-be held out. More levels give a more trustworthy accept-or-reject decision:
-with only a handful, the held-out set is two angle levels and the comparison is
+At least 10 rows. Aim for at least 4 distinct angle levels: with fewer, whole
+levels cannot be held out and the comparison falls back to a weaker random
+split. More levels give a more trustworthy accept-or-reject decision: with
+only a handful, the held-out set is two angle levels and the comparison is
 noisy.
 
 ## The synthetic flag survives
@@ -94,12 +95,14 @@ A model fine-tuned from a synthetic base is still flagged synthetic, and so is
 every recommendation it makes — even when the new data was measured. The model
 still stands on synthetic rows (PCR) or on weights learned from them (hybrid).
 
-Where the data came from is recorded in the model's lineage:
+Where the data came from is recorded in the lineage of an accepted model. A
+rejected result returns the base model, which has no fine-tuning record:
 
 ```python
-lineage = result.model.meta.lineage
-print(lineage["base_data_source"], "->", lineage["new_data_source"])
-print(result.model.meta.parent_model_id)
+if result.accepted:
+    lineage = result.model.meta.lineage
+    print(lineage["base_data_source"], "->", lineage["new_data_source"])
+    print(result.model.meta.parent_model_id)
 ```
 
 A model is flagged measured only when both its base data and the new data were

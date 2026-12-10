@@ -1,4 +1,4 @@
-# Copyright 2026 PT Rotopower
+# Copyright 2026 RotoPower
 # SPDX-License-Identifier: Apache-2.0
 """Run a snippet in a fresh interpreter where chosen packages cannot be imported.
 

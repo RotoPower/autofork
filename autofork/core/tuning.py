@@ -1,4 +1,4 @@
-# Copyright 2026 PT Rotopower
+# Copyright 2026 RotoPower
 # SPDX-License-Identifier: Apache-2.0
 """Budgeted hyperparameter search (spec section 3).
 
@@ -436,7 +436,19 @@ def enumerate_space(
 
 @dataclass(frozen=True)
 class TrialRecord:
-    """One configuration run for one rung's budget."""
+    """One configuration tried by a search.
+
+    Attributes:
+        index: Position of the trial in the search, starting at 1.
+        rung: The round of the search the trial belongs to, starting at 1.
+            The hybrid tier screens in several rounds of growing epoch
+            budget; PCR uses one.
+        hyperparams: The searched hyperparameters only, not the full
+            configuration.
+        epochs: The epoch budget the trial was given (0 for PCR).
+        epochs_run: The epochs it actually used before stopping (0 for PCR).
+        score: Its validation loss; lower is better.
+    """
 
     index: int          # 1-based, across the whole ladder
     rung: int           # 1-based rung number
@@ -448,7 +460,26 @@ class TrialRecord:
 
 @dataclass(frozen=True)
 class TuningResult:
-    """What one search proposes, and everything it tried on the way."""
+    """What one search proposes, and everything it tried on the way.
+
+    Returned by ``autofork.tune``. It is a proposal, not a model: pass
+    ``hyperparams`` to ``autofork.train``.
+
+    Attributes:
+        tier: The tier that was searched.
+        hyperparams: The winning configuration, complete and valid: every
+            hyperparameter of the tier, searched or not.
+        score: The winner's validation loss; lower is better.
+        trials: Every trial, in the order it ran.
+        units_run: Work actually done: epochs for the hybrid tier,
+            configurations for PCR.
+        cancelled: True when ``should_stop`` ended the search early. The
+            best configuration found so far is still returned.
+        search_space: The hyperparameters the search was allowed to vary,
+            with their ranges or choices.
+        configs: The number of configurations the search was asked to
+            screen.
+    """
 
     tier: str
     hyperparams: dict   # complete and schema-valid — ready for stage 2

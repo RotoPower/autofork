@@ -25,6 +25,16 @@ internals of the library and the desktop app and may change in any release.
 
 ## Unreleased
 
+### Changed
+
+- **Docs.** The README and the package description now present AutoFork as a
+  library first, with the desktop app as an optional extra. The README follows
+  the layout of scikit-learn's; developer notes moved to `CONTRIBUTING.md`.
+  The user documentation gains a Desktop app page, and the API reference now
+  documents `TuningResult` and `TrialRecord`.
+- The copyright holder is written `RotoPower` in `NOTICE`, the source headers
+  and the documentation (previously `PT Rotopower`).
+
 ## 0.2.0
 
 The first version published as a library.

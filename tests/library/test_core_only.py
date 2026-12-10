@@ -1,4 +1,4 @@
-# Copyright 2026 PT Rotopower
+# Copyright 2026 RotoPower
 # SPDX-License-Identifier: Apache-2.0
 """The core installs and works without torch, optuna, PySide6 or matplotlib."""
 from tests.library.blocked import OPTIONAL_MODULES, run_blocked

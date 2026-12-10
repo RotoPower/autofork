@@ -1,4 +1,4 @@
-# Copyright 2026 PT Rotopower
+# Copyright 2026 RotoPower
 # SPDX-License-Identifier: Apache-2.0
 """F1 — bench envelope: validation, grid enumeration, snap-to-increment."""
 from __future__ import annotations

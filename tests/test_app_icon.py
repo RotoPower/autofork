@@ -1,6 +1,6 @@
-# Copyright 2026 PT Rotopower
+# Copyright 2026 RotoPower
 # SPDX-License-Identifier: Apache-2.0
-"""The app carries the Rotopower mark: a packaged .ico plus bootstrap wiring."""
+"""The app carries the RotoPower mark: a packaged .ico plus bootstrap wiring."""
 import ctypes
 import sys
 from pathlib import Path

@@ -63,7 +63,12 @@ split falls back to random rows. `matrix.warnings` says when this applies.
 
 ## The verdict
 
-`result.verdict.state` describes how training ended:
+`result.verdict.state` describes how training ended.
+
+The PCR tier fits in one step, so its state is always `converged`. For PCR,
+`beats_baseline` is the part of the verdict that tells you something.
+
+The hybrid tier trains by epochs and can end in any of four states:
 
 | State | Meaning | What to do |
 |---|---|---|
@@ -72,7 +77,7 @@ split falls back to random rows. `matrix.warnings` says when this applies.
 | `still_improving` | Stopped at the epoch limit while still improving | Raise `epochs`. |
 | `diverging` | Loss rose | Lower `lr`. |
 
-`result.message` puts the verdict into a sentence.
+For either tier, `result.message` puts the verdict into a sentence.
 
 ## A good score on synthetic data means little
 

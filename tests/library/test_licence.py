@@ -1,4 +1,4 @@
-# Copyright 2026 PT Rotopower
+# Copyright 2026 RotoPower
 # SPDX-License-Identifier: Apache-2.0
 """Apache 2.0: the licence text, the NOTICE, and a header on every source file."""
 import hashlib
@@ -8,7 +8,7 @@ import pytest
 
 from tests.library.blocked import REPO_ROOT
 
-HEADER = ("# Copyright 2026 PT Rotopower", "# SPDX-License-Identifier: Apache-2.0")
+HEADER = ("# Copyright 2026 RotoPower", "# SPDX-License-Identifier: Apache-2.0")
 # SHA-256 of https://www.apache.org/licenses/LICENSE-2.0.txt (LF line endings).
 # The licence must ship unmodified; the copyright line belongs in NOTICE.
 APACHE_2_0_SHA256 = "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
@@ -53,9 +53,9 @@ def test_the_notice_names_the_product_and_the_owner():
     notice = (REPO_ROOT / "NOTICE").read_text(encoding="utf-8")
     assert notice.splitlines()[:2] == [
         "AutoFork — Automatic Front Fork Iteration Bench",
-        "Copyright 2026 PT Rotopower",
+        "Copyright 2026 RotoPower",
     ]
-    assert "This product includes software developed at PT Rotopower." in notice
+    assert "This product includes software developed at RotoPower." in notice
 
 
 def test_packaging_declares_the_licence_and_ships_both_files():

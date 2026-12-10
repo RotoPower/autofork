@@ -5,21 +5,22 @@ look.
 
 ## `generate_matrix` is synthetic
 
-The strain that `generate_matrix` produces comes from `generate_strain()`, a
-formula in which angle and load both drive the ten readings. It is not a
-simulation of a fork and it is not based on measurements.
+The strain that `generate_matrix` produces comes from a formula in which angle
+and load both drive the ten readings. It is not a simulation of a fork and it
+is not based on measurements.
 
 Consequences:
 
 - Scores on a synthetic matrix describe how well a model learns that formula.
   They say nothing about accuracy on a real fork.
-- The accuracy figures quoted elsewhere in the project come from this
-  synthetic data. Treat them as evidence that the method works, not as an
-  accuracy claim for your bench.
+- Every accuracy figure in this documentation comes from this synthetic data.
+  Treat them as evidence that the method works, not as an accuracy claim for
+  your bench.
 
-This stays true until the formula is replaced with real bench data — milestone
-M5 in the project plan. Until then, use synthetic data to try the library and
-to pre-train; use your own measurements for anything you act on.
+This stays true until the formula is replaced with real bench data, which is
+planned as milestone M5 of the AutoFork project. Until then, use synthetic data
+to try the library and to pre-train; use your own measurements for anything you
+act on.
 
 ## Load error between swept levels is about three times the reported figure
 

@@ -1,8 +1,16 @@
 [project]
 name = "autofork"
 version = "0.2.0"
-description = "AutoFork — Automatic Front Fork Iteration Bench (analysis & recommendation)"
+description = "Train, fine-tune and query a model that maps ten strain-gauge readings to a front-fork bench setting. Optional desktop app."
 authors = [{ name = "RotoPower" }]
+keywords = ["strain-gauge", "durability-testing", "test-bench", "regression", "front-fork"]
+classifiers = [
+    "Intended Audience :: Science/Research",
+    "Intended Audience :: Manufacturing",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering",
+]
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]

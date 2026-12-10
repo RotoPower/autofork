@@ -1,4 +1,4 @@
-# Copyright 2026 PT Rotopower
+# Copyright 2026 RotoPower
 # SPDX-License-Identifier: Apache-2.0
 """Fine-tuning: adapt a trained model to new data, keep it only if it is better."""
 import warnings

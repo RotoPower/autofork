@@ -33,7 +33,7 @@ The most useful ones:
 | `lr` | `0.001` | 0.0001–0.01 | Learning rate. |
 | `epochs` | `300` | 50–500 | Maximum passes over the data. Training stops early when it stops improving. |
 | `batch_size` | `16` | 8, 16, 32, 64 | Rows per gradient step. |
-| `optimizer` | `"adam"` | `"adam"`, `"adamw"`, `"sgd"` | |
+| `optimizer` | `"adam"` | `"adam"`, `"adamw"`, `"sgd"` | The algorithm that updates the weights. |
 | `weight_decay` | `0.0` | 0–0.01 | Regularisation. |
 | `mlp_units` | `64` | 16–256 | Width of the first dense layer. |
 | `mlp_n_layers` | `2` | 1–3 | Dense layers. |
@@ -44,7 +44,9 @@ The most useful ones:
 The remaining architecture switches (`activation`, `scheduler`,
 `n_conv_layers`, `conv_batchnorm`, `conv_dropout`, `pooling`, `mlp_dropout`,
 `mlp_batchnorm`, `branch_proj_dim`, `fusion_dropout`) default to the plainest
-network: no dropout, no batch normalisation, no pooling.
+network: no dropout, no batch normalisation, no pooling. The one exception is
+`scheduler`, which defaults to `"plateau"`: the learning rate is lowered when
+the loss stops improving.
 
 ## Searching instead of guessing
 

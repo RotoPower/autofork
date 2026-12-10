@@ -1,169 +1,140 @@
 # AutoFork
 
 [![PyPI version](https://img.shields.io/pypi/v/autofork)](https://pypi.org/project/autofork/)
+[![Python versions](https://img.shields.io/pypi/pyversions/autofork)](https://pypi.org/project/autofork/)
+[![License](https://img.shields.io/pypi/l/autofork)](https://github.com/RotoPower/autofork/blob/main/LICENSE)
+[![CI](https://github.com/RotoPower/autofork/actions/workflows/ci.yml/badge.svg)](https://github.com/RotoPower/autofork/actions/workflows/ci.yml)
 
-Analysis and recommendation for a front-fork durability test bench, as a
-desktop app and as a Python library (`pip install autofork`).
-The engineer describes the machine's envelope and the strain they want to hit;
-AutoFork sweeps the grid, trains a model on it, and recommends the angle and
-load to set.
+**AutoFork** is a Python library for front-fork durability test benches, built
+on scikit-learn and distributed under the Apache 2.0 license.
 
-**Documentation:** <https://autofork-docs.pages.dev/> (quickstart, guides, safety
-and data contract, API reference).
+It learns the inverse mapping of a bench: from the ten strain-gauge readings
+you want to reach, to the angle and load that produce them. The default model
+is a principal component regression (PCR); a hybrid neural network and a
+desktop app are available as optional extras.
 
-**PyPI:** <https://pypi.org/project/autofork/>
+Website: <https://autofork-docs.pages.dev/>
 
-## Demo
+## Installation
 
-[![AutoFork: target strain and envelope in, matrix generated, model trained, angle and load recommended](https://cdn.loom.com/sessions/thumbnails/98d33da4df0643679f4d0636b3f38779-f60643c9756d9c53.gif)](https://www.loom.com/share/98d33da4df0643679f4d0636b3f38779)
+### Dependencies
 
-A three-minute walkthrough — click to play it on Loom.
+AutoFork requires:
 
-Strain readings are still a synthetic rosette (`generate_strain()`), so the R²
-and the recommendation in the video describe that formula rather than a
-measured fork. Real bench data replaces it at PRD M5.
+- Python (>= 3.12, < 3.14)
+- NumPy (>= 2.2.3)
+- pandas (>= 2.2.3)
+- SciPy (>= 1.15.2)
+- scikit-learn (>= 1.6.1)
+- joblib (>= 1.4)
+- openpyxl (>= 3.1)
 
-`scripts/make_demo_gif.py` converts a screen recording into an inline GIF, for
-when the demo should live in the repo rather than on Loom.
+Three optional extras add the rest:
 
-## What it does
+| Extra | Requires | Needed for |
+|---|---|---|
+| `autofork[hybrid]` | PyTorch (>= 2.6) | the hybrid model tier, `hybrid-mlp-cnn` |
+| `autofork[tune]` | Optuna (>= 4.9.0) | hyperparameter search, `autofork.tune()` |
+| `autofork[gui]` | PySide6 (>= 6.8.2.1), Matplotlib (>= 3.9) | the desktop app |
 
-1. **Envelope** — angle and load min/max/increment: the sweep grid, and the
-   settings the recommendation must stay inside.
-2. **Target strain** — the 10-point vector SG1–SG10, in microstrain.
-3. **Generate** — sweep the angle × load grid and populate SG1–SG10 per node.
-   A matrix can also be **imported** from CSV/XLSX instead, envelope and all.
-4. **Train** — the Training Studio: pick a model tier, set or search its
-   hyperparameters, watch the loss curve, read the convergence verdict, and
-   choose which attempt to keep.
-5. **Predict** — feed the target vector to the trained model, snap the answer
-   to the envelope's increments, and report whether it landed inside.
+### User installation
 
-Every run is one folder under `runs/<run_id>/` — `matrix.csv`, `model.joblib`,
-`metrics.json`, `diagnostics.png`, `run_meta.json`. The strain generator is
-seeded, so the same envelope, target and seed reproduce the matrix, the model
-and the recommendation.
+```bash
+pip install -U autofork
+```
 
-Two model tiers ship: **PCR** (`[scaler] → [poly] → PCA → [head]`, the default,
-fits in one closed-form step) and a **hybrid MLP+CNN** in PyTorch. Both are
-tunable, and Auto-tune searches with Optuna's TPE sampler on a
-successive-halving ladder.
+or, with extras:
 
-## Not in scope
+```bash
+pip install -U "autofork[hybrid,tune]"
+```
 
-Deliberate project decisions, not gaps:
+Calling something whose extra is missing raises `MissingExtraError`, and the
+message names the extra to install.
 
-- **No hardware communication** — no Modbus/serial, no PLC registers, no
-  actuator commands, no live monitoring. AutoFork reads and writes files.
-- **No calibration** — raw-to-engineering-unit conversion belongs to the PLC
-  and the signal conditioner.
-
-## Use it as a library
-
-The same core is importable, without the window:
+## Quickstart
 
 ```python
 import autofork
 
-matrix = autofork.load_matrix("bench.csv")
+matrix = autofork.load_matrix("bench.csv")    # columns: angle, load, SG1..SG10
 result = autofork.train(matrix)
-rec = autofork.recommend(result.model, target, matrix.envelope)
+assert result.verdict.beats_baseline, result.message   # else do not use it
+
+envelope = autofork.Envelope(
+    angle_min=0.0, angle_max=60.0, angle_inc=5.0,    # degrees
+    load_min=0.0, load_max=10.0, load_inc=2.0,       # kN
+)
+# The strain to reach, SG1..SG10, in microstrain.
+target = [120.0, 135.0, 150.0, 165.0, 180.0, 195.0, 210.0, 225.0, 240.0, 255.0]
+
+rec = autofork.recommend(result.model, target, envelope)
+print(rec.angle, rec.load, rec.in_envelope)
 ```
 
-`pip install autofork` installs the core (PCR tier) from
-[PyPI](https://pypi.org/project/autofork/). PyTorch, Optuna and the
-desktop app are the extras `hybrid`, `tune` and `gui`. The user documentation
-— quickstart, guides, safety and data contract, API reference — lives in
-`userdocs/` and is published at <https://autofork-docs.pages.dev/>. To build it
-locally:
+The documentation has the full
+[Quickstart](https://autofork-docs.pages.dev/quickstart/), guides for
+[bench data](https://autofork-docs.pages.dev/guides/bench-data/),
+[tuning](https://autofork-docs.pages.dev/guides/tuning/) and
+[fine-tuning](https://autofork-docs.pages.dev/guides/fine-tuning/), and the
+[API reference](https://autofork-docs.pages.dev/reference/).
+
+AutoFork recommends a setting; it never communicates with a machine. Read
+[Safety and data contract](https://autofork-docs.pages.dev/safety/) before
+connecting its output to anything that moves.
+
+## Desktop app
+
+The desktop app runs the same functions from a window.
 
 ```bash
-poetry install --only docs     # zensical + mkdocstrings-python, nothing else
-poetry run zensical serve      # live preview on localhost:8000
-poetry run zensical build      # writes ./site
+pip install -U "autofork[gui]"
+autofork
 ```
 
-The library recommends; the caller's system acts. It never talks to hardware.
+On Windows, each
+[release](https://github.com/RotoPower/autofork/releases) also carries a zip
+with a standalone build that needs no Python. See the
+[Desktop app](https://autofork-docs.pages.dev/guides/desktop-app/) page for
+how to run it and a walkthrough.
 
-## Dev
+## Changelog
 
-Needs Python 3.12 or 3.13, Poetry 2.x, and Windows (see the note on macOS
-below).
+See the [changelog](https://autofork-docs.pages.dev/changelog/) for a history
+of notable changes to AutoFork.
+
+## Development
+
+### Important links
+
+- Official source code repo: <https://github.com/RotoPower/autofork>
+- Download releases: <https://pypi.org/project/autofork/>
+- Issue tracker and support: <https://github.com/RotoPower/autofork/issues>
+
+### Source code
+
+```bash
+git clone https://github.com/RotoPower/autofork.git
+```
+
+### Setup and testing
+
+AutoFork is developed with Poetry 2.x. Install every extra, then run the
+tests:
 
 ```bash
 poetry install --all-extras
+poetry run pytest
 ```
 
-`--all-extras` is not optional for development: the package installs in
-layers, and a plain `poetry install` leaves out (and removes) torch, Optuna and
-the Qt stack.
+Tests marked `slow` are skipped unless `--runslow` is given. See
+[CONTRIBUTING.md](https://github.com/RotoPower/autofork/blob/main/CONTRIBUTING.md)
+for the repository layout, building the documentation and building the Windows
+`.exe`.
 
-| Install | Adds | For |
-|---|---|---|
-| `pip install autofork` | numpy, pandas, scipy, scikit-learn, joblib, openpyxl | training and predicting with the PCR tier |
-| `autofork[hybrid]` | torch | the Hybrid MLP+CNN tier |
-| `autofork[tune]` | optuna | hyperparameter search |
-| `autofork[gui]` | pyside6, matplotlib | the desktop app (`autofork` command) |
+## License
 
-```bash
-poetry run autofork
-```
-
-Tests run fastest through the venv interpreter directly, which skips Poetry's
-environment resolution:
-
-```bash
-./.venv/Scripts/python.exe -m pytest
-```
-
-That is the daily loop, and it is **not** a full-suite green: tests marked
-`slow` (full model fits, real searches) show as skipped. Add `--runslow` before
-merging.
-
-Layout is in `CLAUDE.md`; the science lives in `autofork/core/` and imports no
-Qt. `tests/library/` holds the library tests, which must pass on an install with no
-extras at all.
-
-## Build a Windows .exe
-
-```bash
-poetry run pyinstaller autofork.spec --noconfirm
-```
-
-Produces `dist/AutoFork/AutoFork.exe` (onedir, ~690 MB — torch and Qt). Ship
-the whole `dist/AutoFork` folder; the exe does not run without its `_internal`
-sibling. Pushing a `v*` tag builds and publishes the same zip through
-`.github/workflows/release.yml`.
-
-Set `AUTOFORK_CONSOLE=1` before building to keep a console window attached. The
-windowed build discards stderr, so this is the only way to see a traceback from
-a missing hidden import.
-
-Notes:
-
-- **Let the zip finish extracting before launching it.** `socket` travels
-  inside the exe while `_socket.pyd` is a separate file in `_internal`, so a
-  half-extracted bundle dies with `No module named '_socket'` — a message that
-  names neither the zip nor the extraction.
-- **First launch takes minutes**, later ones about 10 s. matplotlib builds its
-  font cache once; nothing is wrong.
-- A frozen build writes its runs to `%LOCALAPPDATA%\AutoFork\runs`, not beside
-  the executable — the install directory is read-only.
-- The exe is unsigned, so SmartScreen warns on first run ("More info" → "Run
-  anyway"). Silencing it needs a code-signing certificate.
-- macOS is not supported yet: PyInstaller cannot cross-compile, and no part of
-  the app has been run on a Mac.
-
-## Docs
-
-| File | What it holds |
-|---|---|
-| `PRD.md` | requirements and milestones |
-| `DESIGN.md` | design tokens and the UI language |
-| `CLAUDE.md` | architecture, and the reasoning behind each decision |
-| `userdocs/` | the published user documentation (config: `zensical.toml`) |
-| `CHANGELOG.md` | what changed in each release |
-| `docs/superpowers/specs/` | one design doc per change, dated — internal, never published |
-
-Licensed under the Apache License 2.0 — see `LICENSE` and `NOTICE`.
-Copyright 2026 PT Rotopower.
+Apache License 2.0. See
+[LICENSE](https://github.com/RotoPower/autofork/blob/main/LICENSE) and
+[NOTICE](https://github.com/RotoPower/autofork/blob/main/NOTICE).
+Copyright 2026 RotoPower.

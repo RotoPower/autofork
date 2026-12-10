@@ -1,4 +1,4 @@
-# Copyright 2026 PT Rotopower
+# Copyright 2026 RotoPower
 # SPDX-License-Identifier: Apache-2.0
 """Metric-first card (DESIGN.md atomic unit): eyebrow, big value, caption."""
 from __future__ import annotations

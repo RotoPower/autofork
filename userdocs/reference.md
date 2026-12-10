@@ -59,6 +59,18 @@ and may change without notice.
       heading: "autofork.finetune"
       toc_label: "finetune"
 
+::: autofork.core.tuning.TuningResult
+    options:
+      heading: "TuningResult"
+      toc_label: "TuningResult"
+      members: false
+
+::: autofork.core.tuning.TrialRecord
+    options:
+      heading: "TrialRecord"
+      toc_label: "TrialRecord"
+      members: false
+
 ::: autofork.api.TrainResult
     options:
       heading: "autofork.TrainResult"
