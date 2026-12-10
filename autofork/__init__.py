@@ -1,6 +1,9 @@
-# Copyright 2026 PT Rotopower
+# Copyright 2026 RotoPower
 # SPDX-License-Identifier: Apache-2.0
-"""AutoFork — Automatic Front Fork Iteration Bench.
+"""AutoFork — a library for front-fork durability test benches.
+
+Train, fine-tune and query a model that maps ten strain-gauge readings to
+an angle and a load. A desktop app is an optional extra (``autofork[gui]``).
 
 The library API is exported from here::
 

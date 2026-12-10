@@ -9,8 +9,9 @@ vector you want to reach, to the angle and load that should produce it.
 ten strain readings (SG1..SG10)  ──►  model  ──►  angle, load
 ```
 
-The same code runs inside the AutoFork desktop app. The library is that code
-without the window.
+Install it from [PyPI](https://pypi.org/project/autofork/) and call it from
+your own code. An optional
+[desktop app](guides/desktop-app.md) runs the same functions from a window.
 
 !!! warning "The library recommends; your system acts"
 
@@ -21,8 +22,7 @@ without the window.
 
 ## Install
 
-AutoFork needs Python 3.12 or 3.13. It is published on
-[PyPI](https://pypi.org/project/autofork/).
+AutoFork needs Python 3.12 or 3.13.
 
 ```bash
 pip install autofork
@@ -36,7 +36,7 @@ rest:
 |---|---|---|
 | `autofork[hybrid]` | PyTorch | the `hybrid-mlp-cnn` model tier |
 | `autofork[tune]` | Optuna | `autofork.tune()`, the hyperparameter search |
-| `autofork[gui]` | PySide6, matplotlib | the desktop app (`python -m autofork`) |
+| `autofork[gui]` | PySide6, matplotlib | the [desktop app](guides/desktop-app.md) (`autofork` command) |
 
 ```bash
 pip install "autofork[hybrid,tune]"
@@ -72,3 +72,4 @@ The library assumes these units everywhere and never converts:
 - [Safety and data contract](safety.md) and [Limitations](limitations.md) —
   what the numbers do and do not mean.
 - [API reference](reference.md) — every function and its arguments.
+- [Desktop app](guides/desktop-app.md) — the same functions, from a window.

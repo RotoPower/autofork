@@ -1,4 +1,4 @@
-# Copyright 2026 PT Rotopower
+# Copyright 2026 RotoPower
 # SPDX-License-Identifier: Apache-2.0
 """QApplication bootstrap: apply global QSS + app icon, open MainWindow."""
 from __future__ import annotations
@@ -61,7 +61,7 @@ def default_run_root() -> Path:
 
 
 def apply_app_icon(app: QApplication) -> None:
-    """Put the Rotopower mark on every top-level window.
+    """Put the RotoPower mark on every top-level window.
 
     The explicit AppUserModelID must be set before any window exists, or the
     Windows taskbar groups the app under python.exe and shows Python's icon.

@@ -1,4 +1,4 @@
-# Copyright 2026 PT Rotopower
+# Copyright 2026 RotoPower
 # SPDX-License-Identifier: Apache-2.0
 """The matrix must carry a learnable relationship, not noise (spec section 1)."""
 import numpy as np

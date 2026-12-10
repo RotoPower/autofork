@@ -1,4 +1,4 @@
-# Copyright 2026 PT Rotopower
+# Copyright 2026 RotoPower
 # SPDX-License-Identifier: Apache-2.0
 """F3.4 — Principal Component Regression (SEAM #2, the sklearn tier).
 

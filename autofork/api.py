@@ -1,4 +1,4 @@
-# Copyright 2026 PT Rotopower
+# Copyright 2026 RotoPower
 # SPDX-License-Identifier: Apache-2.0
 """The public AutoFork library API.
 
@@ -9,7 +9,11 @@ microstrain) to a machine setting (angle in degrees, load in kN)::
 
     matrix = autofork.load_matrix("bench.csv")
     result = autofork.train(matrix)
-    rec = autofork.recommend(result.model, target, matrix.envelope)
+    envelope = autofork.Envelope(0.0, 60.0, 5.0, 0.0, 10.0, 2.0)
+    rec = autofork.recommend(result.model, target, envelope)
+
+Pass ``recommend`` an envelope built from what the machine can be set to:
+``matrix.envelope`` describes the data, and its increments are a guess.
 
 Everything here is a thin, typed layer over ``autofork.core`` — the same code
 the desktop app runs. Nothing in this module talks to hardware: the library
@@ -827,8 +831,10 @@ def tune(
         seed: Seed for the split, the sampler and every trial.
         n_configs: Configurations to screen. Defaults to a budget scaled to
             the number of rows.
-        specs: The search space, as narrowed ``HyperparamSpec`` objects.
-            Defaults to the tier's standard space.
+        specs: Advanced. The search space, as narrowed ``HyperparamSpec``
+            objects from ``autofork.core.hyperparams``. That module is
+            internal and may change between releases. Defaults to the
+            tier's standard space; use ``fixed`` to hold a value instead.
         fixed: Hyperparameters to hold at a chosen value instead of searching.
         on_trial: Called as ``on_trial(index, total, record)`` after each trial.
         should_stop: Polled during the search; return True to cancel.

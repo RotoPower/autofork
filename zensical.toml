@@ -14,8 +14,8 @@
 site_name = "AutoFork"
 site_description = "Train, fine-tune and query a model that maps ten strain-gauge readings to a front-fork bench setting."
 site_url = "https://autofork-docs.pages.dev/"
-site_author = "PT Rotopower"
-copyright = "&copy; 2026 PT Rotopower &middot; Apache License 2.0"
+site_author = "RotoPower"
+copyright = "&copy; 2026 RotoPower &middot; Apache License 2.0"
 docs_dir = "userdocs"
 site_dir = "site"
 
@@ -30,6 +30,7 @@ nav = [
     { "Envelope and snapping" = "guides/envelope.md" },
     { "Reading the metrics" = "guides/metrics.md" },
     { "Saving and loading models" = "guides/model-files.md" },
+    { "Desktop app" = "guides/desktop-app.md" },
   ] },
   { "Safety and data contract" = "safety.md" },
   { "Limitations" = "limitations.md" },

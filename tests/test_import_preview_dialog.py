@@ -1,4 +1,4 @@
-# Copyright 2026 PT Rotopower
+# Copyright 2026 RotoPower
 # SPDX-License-Identifier: Apache-2.0
 """ImportPreviewDialog — editable derived envelope, issues, accept/cancel."""
 import pandas as pd

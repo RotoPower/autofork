@@ -47,8 +47,8 @@ Two things to know before you rely on it:
   but it has more room to memorise.
 - **Its convolution branch assumes neighbouring gauge numbers are physical
   neighbours on the fork.** If SG4 and SG5 are not next to each other on the
-  real part, that assumption is false and the branch is working from a wrong
-  picture. See [Limitations](../limitations.md).
+  real part, that assumption is false. See
+  [Limitations](../limitations.md).
 
 ## Watching a long run
 

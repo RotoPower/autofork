@@ -841,8 +841,9 @@ scikit-learn (PCR) or torch (hybrid) differs from the saved one. Hybrid weights
 load with `weights_only=True`, stated rather than left to torch's default.
 
 **Licence is Apache 2.0** (was MIT). `LICENSE` is the unmodified text — a test
-pins its SHA-256 — and the copyright line lives in `NOTICE` as `PT Rotopower`
-(the user's wording). Every tracked `.py` starts with the two-line SPDX
+pins its SHA-256 — and the copyright line lives in `NOTICE` as `RotoPower`
+(the user's wording; `PT Rotopower` until 2026-12-11, when the user asked for
+`RotoPower` everywhere — only the Windows AppUserModelID keeps the old casing). Every tracked `.py` starts with the two-line SPDX
 header, also test-enforced, so **a new source file without it fails the
 suite**. Both files ship in the wheel, the sdist and the bundle.
 
@@ -879,9 +880,17 @@ not been rebuilt since `--all-extras`, the `model_hybrid` hidden import and the
 
 ## What AutoFork Is
 
-Desktop **analysis and recommendation** app (PySide6) for a front-fork durability
-test bench. It implements the PRD v2.0 **in-app training** flow — the app generates
-its own training data and trains a model per run:
+**Analysis and recommendation** for a front-fork durability test bench. The
+main deliverable is the **Python library on PyPI** (`pip install autofork`,
+`autofork/api.py`); the PySide6 desktop app is an optional extra (`[gui]`) on the
+same core. README, `userdocs/` and the package description are written in that
+order — library first, app second (user decision, 2026-12-11). The README
+follows scikit-learn's layout (one-line description, dependencies, install,
+changelog, development, support) plus one short quickstart; it is also the PyPI
+page, so its links are absolute and developer notes live in `CONTRIBUTING.md`.
+In prose the GUI is always "the desktop app". The app
+implements the PRD v2.0 **in-app training** flow — it generates its own training
+data and trains a model per run:
 
 1. **F1** — engineer enters the angle & load envelope (min/max/increment) — the sweep
    grid and the achievable settings the recommendation must respect.

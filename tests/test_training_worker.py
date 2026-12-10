@@ -1,4 +1,4 @@
-# Copyright 2026 PT Rotopower
+# Copyright 2026 RotoPower
 # SPDX-License-Identifier: Apache-2.0
 """TrainingWorker exercised directly (no thread) — the slot is plain Python."""
 import numpy as np

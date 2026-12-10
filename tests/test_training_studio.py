@@ -1,4 +1,4 @@
-# Copyright 2026 PT Rotopower
+# Copyright 2026 RotoPower
 # SPDX-License-Identifier: Apache-2.0
 """Studio dialog wiring. Training runs synchronously here: the tests drive the
 worker directly rather than through its thread, so there is nothing to wait on.

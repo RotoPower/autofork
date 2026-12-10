@@ -1,4 +1,4 @@
-# Copyright 2026 PT Rotopower
+# Copyright 2026 RotoPower
 # SPDX-License-Identifier: Apache-2.0
 """Matrix import from CSV/XLSX — pure parsing, validation, envelope derivation.
 

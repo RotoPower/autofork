@@ -1,4 +1,4 @@
-# Copyright 2026 PT Rotopower
+# Copyright 2026 RotoPower
 # SPDX-License-Identifier: Apache-2.0
 """core/matrix_import — file parsing, validation, envelope derivation."""
 import numpy as np
