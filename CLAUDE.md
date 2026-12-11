@@ -913,6 +913,17 @@ positive), anything measured goes through `validate_reading` (finite, any
 sign). `_hash_matrix` mixes column names in **only** for a non-SG layout, so
 every recorded SG hash still matches.
 
+**The library's `recommend` no longer snaps** (user decision, 2026-12-11,
+same day): `angle`/`load` are the regression rounded to the nearest whole
+number (`round_half_up`, never Python's banker's `round`), and an answer
+outside the envelope is returned as predicted with `in_envelope` False.
+`snap=True` restores the grid; core `recommend` defaults to `snap=True`, which
+is what keeps the desktop app unchanged. The reason is that `matrix.envelope`
+on imported data is the *sweep* spacing (3 deg, 10), not the machine's
+resolution, so snapping to it threw away precision the model has (MAE 1.75 deg
+rounded to multiples of 3). A deliberate break of a frozen signature's
+behaviour without a deprecation cycle, at the user's instruction.
+
 **Width follows `X`.** `_Net(n_features=…)` is recorded in `model_arch.json`
 (absent = `len(x_mean)`), pooling is skipped once the signal is one position
 long (ten survive three pools; four would not), `n_params(..., n_features=)`
@@ -1113,5 +1124,5 @@ of it.
 - **`run_meta.json`**: `run_id, created_at, envelope, target, seed, matrix_rows, model_tier,
   trained, metrics, recommendation, attempts`. `attempts` is the Studio's per-run training
   history; the chosen attempt also fills `metrics` and `model_tier`, so older runs stay readable.
-- **Recommendation**: `angle, load` (snapped), `raw_angle, raw_load` (pre-snap), `in_envelope`.
+- **Recommendation**: `angle, load` (snapped in the desktop app; the regression rounded to a whole number in the library unless `snap=True`), `raw_angle, raw_load` (the prediction), `in_envelope`.
 - Envelope snap tie-break: on an exact tie between two increments, snap **down** (toward min).

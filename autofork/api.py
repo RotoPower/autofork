@@ -988,10 +988,14 @@ def recommend(
     model: Model,
     target: list[float] | Mapping[str, float],
     envelope: Envelope,
+    *,
+    snap: bool = False,
 ) -> Recommendation:
     """Recommend the machine setting for a target strain vector.
 
-    The recommendation is advisory. It is snapped to the envelope grid, but the
+    The recommendation is advisory: the model's own regression answer, rounded
+    to the nearest whole degree and whole load unit. The envelope says whether
+    that answer is a setting the machine can reach (``in_envelope``), but the
     machine or PLC must enforce its own limits.
 
     Args:
@@ -1003,12 +1007,18 @@ def recommend(
             Values may be negative for a model trained on measured data; a
             model trained on generated data keeps the generator's rule of ten
             positive values.
-        envelope: The settings the machine can reach. The prediction is
-            snapped to the nearest grid point (ties snap toward the minimum).
+        envelope: The settings the machine can reach. Used to report
+            ``in_envelope``, and as the grid when ``snap=True``.
+        snap: False (default) returns the regression answer rounded to the
+            nearest whole number (a half rounds up), even when it lies outside
+            the envelope. True moves it to the nearest envelope grid point
+            instead (ties toward the minimum), as the desktop app does and as
+            this function did before 0.3.
 
     Returns:
-        The recommendation. ``angle``/``load`` are snapped; ``raw_angle``/
-        ``raw_load`` are the model's own prediction; ``in_envelope`` says
+        The recommendation. ``angle``/``load`` are rounded (or snapped);
+        ``raw_angle``/``raw_load`` are the model's own prediction, untouched;
+        ``in_envelope`` says
         whether that raw prediction was inside the envelope; ``out_of_range``
         names strain columns whose target lies outside the training data (the
         model is extrapolating there, so do not act on it without widening the
@@ -1047,6 +1057,7 @@ def recommend(
         synthetic=model.synthetic,
         feature_range=model.meta.feature_range,
         names=names,
+        snap=snap,
     )
 
 

@@ -24,18 +24,31 @@ It has two jobs.
 ## 2. The settings a recommendation must respect
 
 A model's own answer is a pair of arbitrary numbers, such as 23.7 degrees and
-6.4 kN. A machine that moves in steps of 5 degrees cannot be set to that.
-`recommend` therefore **snaps** the answer to the nearest grid point.
+6.4 kN. By default `recommend` returns that regression answer **rounded to the
+nearest whole number**, and uses the envelope only to say whether the answer
+is reachable.
 
 ```python
 rec = autofork.recommend(model, target, envelope)
 
 rec.raw_angle, rec.raw_load     # what the model said:    23.7, 6.4
-rec.angle, rec.load             # what to set:            25.0, 6.0
+rec.angle, rec.load             # rounded:                24.0, 6.0
 rec.in_envelope                 # was the raw answer inside the envelope?
 ```
 
-Rules:
+- A half rounds up: 2.5 becomes 3.
+- An answer outside the envelope is **not** pulled back. It is returned as
+  predicted, with `in_envelope` `False`.
+
+### Snapping to the grid
+
+A machine that moves in steps of 5 degrees cannot be set to 24. Ask for the
+nearest grid point with `snap=True`:
+
+```python
+rec = autofork.recommend(model, target, envelope, snap=True)
+rec.angle, rec.load             # nearest grid point:     25.0, 6.0
+```
 
 - Each axis snaps to its nearest increment.
 - On an exact tie between two increments, it snaps **down**, toward the
@@ -43,12 +56,16 @@ Rules:
 - An answer outside the envelope is pulled to the nearest edge, and
   `in_envelope` is `False`.
 
+Only snap to increments the machine really has. The envelope `load_matrix`
+guesses holds the spacing of the *test sweep*, and snapping to it throws away
+precision for no physical reason.
+
 ## Read `in_envelope`
 
 `in_envelope == False` means the model wanted a setting the machine cannot
-reach. The snapped value is the closest reachable one, but it is not what the
-model asked for, and the target strain is probably not reachable inside this
-envelope. Treat it as "no good answer here", not as a recommendation.
+reach, and the target strain is probably not reachable inside this envelope.
+With `snap=True` the value returned is the closest reachable one, which is not
+what the model asked for. Treat it as "no good answer here", not as a recommendation.
 
 ## The envelope is not a safety limit
 

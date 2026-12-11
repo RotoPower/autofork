@@ -41,6 +41,12 @@ internals of the library and the desktop app and may change in any release.
 
 ### Changed
 
+- **Breaking.** `recommend` returns the regression answer rounded to the
+  nearest whole number in `angle` / `load`, where it used to snap to the
+  envelope grid. An answer outside the envelope is returned as predicted, with
+  `in_envelope` False, not pulled to the edge. Pass `snap=True` for the
+  previous behaviour. `raw_angle` / `raw_load` are unchanged. The desktop app
+  still snaps.
 - A model trained on measured data accepts zero and negative target values
   (a cycle minimum is routinely negative). A model trained on generated data
   keeps the rule of ten positive values.

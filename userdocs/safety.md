@@ -24,7 +24,7 @@ Every recommendation carries three flags. Check all three before acting:
 
 | Flag | When to stop |
 |---|---|
-| `in_envelope` | `False`: the model wanted a setting outside the envelope. The snapped value is not what it asked for. |
+| `in_envelope` | `False`: the model wanted a setting outside the envelope. The value returned is outside it too, unless you snapped. |
 | `out_of_range` | Not empty: the named gauges have targets beyond the training data. The model is extrapolating. |
 | `synthetic` | `True`: the model was trained on generated data, not a fork. |
 

@@ -241,8 +241,28 @@ def seen_target(measured):
     return [float(row[name]) for name in SG_COLUMNS]
 
 
-def test_recommendation_is_snapped_to_the_envelope(result, seen_target):
+def test_recommendation_is_the_regression_rounded_to_whole_numbers(
+    result, seen_target
+):
     rec = autofork.recommend(result.model, seen_target, ENVELOPE)
+    assert rec.angle == np.floor(rec.raw_angle + 0.5)
+    assert rec.load == np.floor(rec.raw_load + 0.5)
+    assert abs(rec.angle - rec.raw_angle) <= 0.5
+    assert abs(rec.load - rec.raw_load) <= 0.5
+    assert rec.out_of_range == []
+    assert rec.synthetic is False
+
+
+def test_a_half_rounds_up_not_to_even():
+    from autofork.core.recommend import round_half_up
+
+    assert [round_half_up(v) for v in (2.5, 3.5, -2.5, 13.57, -0.4)] == [
+        3.0, 4.0, -2.0, 14.0, 0.0,
+    ]
+
+
+def test_snapping_to_the_envelope_is_still_available(result, seen_target):
+    rec = autofork.recommend(result.model, seen_target, ENVELOPE, snap=True)
     assert rec.angle in ENVELOPE.axis_values("angle")
     assert rec.load in ENVELOPE.axis_values("load")
     assert rec.out_of_range == []
@@ -257,8 +277,8 @@ def test_out_of_range_gauges_are_named_not_hidden(result, seen_target):
     rec = autofork.recommend(result.model, target, ENVELOPE)
 
     assert rec.out_of_range == ["SG3", "SG8"]
-    # Flagged, not replaced: the snapped setting is still returned.
-    assert rec.angle in ENVELOPE.axis_values("angle")
+    # Flagged, not replaced: the model's answer is still returned.
+    assert rec.angle == np.floor(rec.raw_angle + 0.5)
 
 
 def test_synthetic_flag_reaches_the_recommendation(synthetic):

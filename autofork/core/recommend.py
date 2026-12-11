@@ -16,18 +16,20 @@ class Recommendation:
     """The machine setting recommended for one target strain vector.
 
     Attributes:
-        angle: Recommended angle in degrees, snapped to the envelope grid.
-        load: Recommended load in kN, snapped to the envelope grid.
-        raw_angle: The model's prediction before snapping.
-        raw_load: The model's prediction before snapping.
+        angle: Recommended angle in degrees: the model's prediction rounded
+            to the nearest whole number, or snapped to the envelope grid when
+            snapping was asked for.
+        load: Recommended load in kN, rounded or snapped the same way.
+        raw_angle: The model's prediction, untouched.
+        raw_load: The model's prediction, untouched.
         in_envelope: Whether the raw prediction lay inside the envelope.
         synthetic: True when the model was trained on synthetic strain, so the
             recommendation describes the generator's formula, not a real fork.
         out_of_range: Names of the strain columns ("SG3", "la3_min") whose
             target value lies outside the range that column covered in the
             training data. The
-            model is extrapolating on those gauges; the snapped values are
-            still returned, never silently replaced.
+            model is extrapolating on those gauges; the values are still
+            returned, never silently replaced.
     """
 
     angle: float
@@ -37,6 +39,15 @@ class Recommendation:
     in_envelope: bool
     synthetic: bool = False
     out_of_range: list[str] = field(default_factory=list)
+
+
+def round_half_up(value: float) -> float:
+    """Nearest whole number, a half going up (2.5 -> 3, -2.5 -> -2).
+
+    Python's `round` sends a half to the even neighbour (2.5 -> 2), which reads
+    as an error on a bench sheet.
+    """
+    return float(np.floor(value + 0.5))
 
 
 def feature_range_of(df) -> dict[str, list[float]]:
@@ -85,13 +96,24 @@ def recommend(
     synthetic: bool = False,
     feature_range: dict[str, list[float]] | None = None,
     names: list[str] | None = None,
+    snap: bool = True,
 ) -> Recommendation:
+    """Predict, then make the answer a setting.
+
+    `snap=True` (the desktop app) moves it to the nearest envelope grid point.
+    `snap=False` (the library's default) keeps the regression and rounds it to
+    the nearest whole number -- the envelope then only answers `in_envelope`,
+    and an answer outside it is returned as predicted, not pulled to the edge.
+    """
     x = np.asarray([target], dtype=float)
     pred = np.atleast_2d(model.predict(x))
     raw_angle = float(pred[0, 0])
     raw_load = float(pred[0, 1])
     in_env = envelope.contains(raw_angle, raw_load)
-    angle, load = envelope.snap(raw_angle, raw_load)
+    if snap:
+        angle, load = envelope.snap(raw_angle, raw_load)
+    else:
+        angle, load = round_half_up(raw_angle), round_half_up(raw_load)
     return Recommendation(
         angle=angle,
         load=load,

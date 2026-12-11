@@ -82,8 +82,9 @@ print("set angle to", rec.angle, "degrees and load to", rec.load, "kN")
 print("model's own answer:", round(rec.raw_angle, 2), round(rec.raw_load, 2))
 ```
 
-`rec.angle` and `rec.load` are snapped to the envelope's grid, so they are
-values the machine can be set to. Three flags travel with every recommendation:
+`rec.angle` and `rec.load` are the model's answer rounded to the nearest whole
+number. Pass `snap=True` to move them to the envelope's grid instead. Three
+flags travel with every recommendation:
 
 ```python
 print("inside the envelope:", rec.in_envelope)
@@ -91,8 +92,9 @@ print("gauges outside the training data:", rec.out_of_range)
 print("model trained on synthetic data:", rec.synthetic)
 ```
 
-- `in_envelope` is False when the model's own answer fell outside the envelope
-  and was pulled back to its edge.
+- `in_envelope` is False when the model's own answer fell outside the envelope.
+  It is returned as predicted, not pulled back to the edge, unless you asked
+  for `snap=True`.
 - `out_of_range` names each gauge whose target is beyond anything the model
   saw in training. The model is extrapolating there; treat the recommendation
   with suspicion.
