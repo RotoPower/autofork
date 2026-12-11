@@ -116,9 +116,18 @@ def test_broken_file_raises_matrix_error_naming_the_cell(tmp_path, synthetic):
 
 def test_missing_column_raises_matrix_error(tmp_path, synthetic):
     path = tmp_path / "short.csv"
-    synthetic.data.drop(columns=["SG10"]).to_csv(path, index=False)
-    with pytest.raises(autofork.MatrixError, match="SG10"):
+    synthetic.data.drop(columns=["load"]).to_csv(path, index=False)
+    with pytest.raises(autofork.MatrixError, match="load"):
         autofork.load_matrix(path)
+
+
+def test_nine_gauges_are_a_layout_of_their_own(tmp_path, synthetic):
+    # Benches carry five to ten gauges; a file without SG10 is nine gauges,
+    # not a broken ten.
+    path = tmp_path / "nine.csv"
+    synthetic.data.drop(columns=["SG10"]).to_csv(path, index=False)
+    nine = autofork.load_matrix(path)
+    assert list(nine.features) == [f"SG{k}" for k in range(1, 10)]
 
 
 def test_file_warnings_are_returned_not_raised(tmp_path, synthetic):

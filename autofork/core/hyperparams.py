@@ -252,7 +252,8 @@ def specs_for(tier: str) -> tuple[HyperparamSpec, ...]:
 # ten times the training row count.
 PARAMS_PER_ROW = 10
 
-# Fixed feature/target counts, shared with the model classes.
+# Feature count of a generated matrix (SG1..SG10) and the default wherever a
+# caller has no matrix in hand; a measured matrix passes its own width.
 _N_INPUTS = 10
 _N_OUTPUTS = 2
 
@@ -276,8 +277,13 @@ def _expanded_features(poly_degree: int, n_features: int = _N_INPUTS) -> int:
     return n_features + n_features * (n_features + 1) // 2
 
 
-def n_params(tier: str, hyperparams: dict, n_train: int | None = None) -> int:
-    """Trainable parameter count for a configuration.
+def n_params(
+    tier: str,
+    hyperparams: dict,
+    n_train: int | None = None,
+    n_features: int = _N_INPUTS,
+) -> int:
+    """Trainable parameter count for a configuration on `n_features` inputs.
 
     For PCR it is the PCA loadings plus the head's coefficients and intercepts,
     so it varies with `n_components` and the polynomial degree -- except for the
@@ -297,12 +303,14 @@ def n_params(tier: str, hyperparams: dict, n_train: int | None = None) -> int:
         merged = validate_hyperparams(tier, hyperparams)
         if merged["head"] == "kernel-ridge" and n_train is not None:
             return int(n_train)
-        n_features = _expanded_features(merged["poly_degree"])
+        expanded = _expanded_features(merged["poly_degree"], int(n_features))
         components = merged["n_components"]
         # "auto" is reported at the worst case the sweep can reach, so the
         # advisory never understates the model it might end up fitting.
         k = MAX_COMPONENTS if components == "auto" else int(components)
-        return n_features * k + k * _N_OUTPUTS + _N_OUTPUTS
+        # The fit clamps k to the matrix's own width (component_ceiling).
+        k = min(k, int(n_features))
+        return expanded * k + k * _N_OUTPUTS + _N_OUTPUTS
 
     if tier == HYBRID_TIER:
         from autofork.core.model_hybrid import _Net, arch_of
@@ -311,10 +319,11 @@ def n_params(tier: str, hyperparams: dict, n_train: int | None = None) -> int:
         # whose epoch count is below the schema minimum, and `epochs` is not an
         # architecture key anyway.
         arch = arch_of(merge_defaults(tier, hyperparams))
-        key = tuple(sorted(arch.items()))
+        key = (int(n_features), *sorted(arch.items()))
         if key not in _hybrid_param_counts:
             _hybrid_param_counts[key] = sum(
-                p.numel() for p in _Net(**arch).parameters()
+                p.numel()
+                for p in _Net(n_features=int(n_features), **arch).parameters()
             )
         return _hybrid_param_counts[key]
 

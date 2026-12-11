@@ -25,6 +25,35 @@ internals of the library and the desktop app and may change in any release.
 
 ## Unreleased
 
+### Added
+
+- **Bench data in its own layout.** `load_matrix` and `Matrix.from_dataframe`
+  read files whose strain columns are one per gauge reading (`la1_max`,
+  `la1_min`, …) in any number from two up, with `load_angle` / `target_load`
+  accepted for `angle` / `load`. Files with `SG1` .. `SG10` are read exactly
+  as before. `Matrix.features` and `ModelMeta.features` name the strain
+  columns a matrix carries and a model reads.
+- **Shared gauges.** A strain column that is empty in some rows is dropped
+  with a warning naming it, so sets of bench data with different gauge counts
+  can be concatenated and train one model on the gauges every row has.
+- `recommend` accepts the target as a mapping `{column: value}` as well as a
+  list. `Recommendation.out_of_range` names the model's own columns.
+
+### Changed
+
+- A model trained on measured data accepts zero and negative target values
+  (a cycle minimum is routinely negative). A model trained on generated data
+  keeps the rule of ten positive values.
+- `Model.predict` raises `ValueError` for rows of the wrong width instead of
+  passing them to the estimator.
+- `finetune` raises `MatrixError` when the new data lacks a strain column the
+  model reads.
+- A file with some but not all of `SG1` .. `SG10` is read as a layout with
+  that many gauges, where it used to raise `MatrixError` for the missing
+  columns. A file with all ten is unchanged, an empty cell still an error.
+- Hybrid models record their input width in `model_arch.json`. Models saved
+  by earlier versions load unchanged.
+
 ## 0.2.1
 
 A documentation and packaging release. No behaviour changes.

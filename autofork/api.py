@@ -2,8 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """The public AutoFork library API.
 
-Train, tune and query a model that maps ten strain-gauge readings (SG1..SG10,
-microstrain) to a machine setting (angle in degrees, load in kN)::
+Train, tune and query a model that maps strain-gauge readings (microstrain) to
+a machine setting (angle in degrees, load in kN). A matrix carries its own
+strain columns: SG1..SG10 for generated data, or whatever a bench export holds
+(``la1_max, la1_min, ...``, any number of gauges)::
 
     import autofork
 
@@ -30,6 +32,7 @@ import time
 import uuid
 import functools
 import warnings
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
 from importlib import metadata
@@ -48,7 +51,7 @@ from autofork.core.hyperparams import (
     HyperparamSpec,
     specs_for,
 )
-from autofork.core.matrix import MATRIX_COLUMNS, SG_COLUMNS, build_matrix
+from autofork.core.matrix import SG_COLUMNS, build_matrix, feature_columns
 from autofork.core.matrix_import import (
     format_error_report,
     load_matrix_file,
@@ -63,7 +66,7 @@ from autofork.core.pipeline import (
 )
 from autofork.core.recommend import Recommendation, feature_range_of
 from autofork.core.recommend import recommend as _core_recommend
-from autofork.core.strain import TargetError, validate_target
+from autofork.core.strain import TargetError, validate_reading, validate_target
 from autofork.core.training import ConvergenceVerdict, EpochCallback, EpochUpdate
 
 if TYPE_CHECKING:  # optuna is an optional extra; never import it for a type
@@ -147,7 +150,7 @@ def deprecated(since: str, removed_in: str, instead: str | None = None) -> Calla
 
 
 def _hash_matrix(df: pd.DataFrame) -> str:
-    """SHA-256 over the rows that train a model: angle, load, SG1..SG10.
+    """SHA-256 over the rows that train a model: angle, load, the strain columns.
 
     The `index` column is excluded (it is a row counter, regenerated on import).
     Values are hashed at `HASH_DIGITS` significant digits, not as raw float64
@@ -155,9 +158,15 @@ def _hash_matrix(df: pd.DataFrame) -> str:
     matrix written to a CSV and read back differs in the last bit of some
     values, and a byte-exact hash would call it different data. The hash
     answers "is this the same bench data", never "is this bit-identical".
+
+    Column names join the hash only for a layout other than SG1..SG10, so every
+    hash recorded before other layouts existed still matches its data.
     """
-    values = df[["angle", "load", *SG_COLUMNS]].to_numpy(dtype=np.float64)
+    features = feature_columns(df)
+    values = df[["angle", "load", *features]].to_numpy(dtype=np.float64)
     digest = hashlib.sha256()
+    if features != SG_COLUMNS:
+        digest.update(("|".join(features) + ";").encode("utf-8"))
     digest.update(str(values.shape).encode("ascii"))
     for value in values.ravel():
         # `+ 0.0` folds -0.0 into 0.0, which format differently.
@@ -173,8 +182,9 @@ class Matrix:
     :meth:`Matrix.from_dataframe` rather than directly, so the data is validated.
 
     Attributes:
-        data: One row per bench point, columns ``index, angle, load,
-            SG1..SG10``. Angle in degrees, load in kN, strain in microstrain.
+        data: One row per bench point, columns ``index, angle, load`` and
+            then the strain columns (:attr:`features`). Angle in degrees, load
+            in kN, strain in microstrain.
         source: ``"measured"`` for bench data, ``"synthetic"`` for generated
             data. Carried into every model trained on the matrix and every
             recommendation that model makes.
@@ -203,6 +213,11 @@ class Matrix:
     def __len__(self) -> int:
         return len(self.data)
 
+    @property
+    def features(self) -> tuple[str, ...]:
+        """The strain columns, in order: what a model trained on this reads."""
+        return tuple(feature_columns(self.data))
+
     @classmethod
     def from_dataframe(
         cls,
@@ -214,8 +229,10 @@ class Matrix:
         """Wrap a DataFrame you already hold, with the same checks a file gets.
 
         Args:
-            df: A table with columns ``angle``, ``load`` and ``SG1``..``SG10``
-                (case-insensitive; extra columns are ignored and noted).
+            df: A table in any layout :func:`load_matrix` reads. To train one
+                model on sets of bench data with different gauge counts,
+                concatenate them (``pd.concat``) and pass the result: a gauge
+                column some rows lack is dropped, with a warning naming it.
             source: ``"measured"`` or ``"synthetic"``. Required, never guessed:
                 it decides how far a model trained on this data can be trusted.
             envelope: The angle/load grid, if known. Derived from the data
@@ -229,7 +246,8 @@ class Matrix:
                 finite number. ``issues`` lists each problem.
         """
         return _matrix_from_import(
-            parse_frame(df, filename="<DataFrame>"), source, envelope
+            parse_frame(df, filename="<DataFrame>", layout="auto"),
+            source, envelope,
         )
 
 
@@ -248,9 +266,14 @@ def _matrix_from_import(result, source: DataSource, envelope=None) -> Matrix:
 def load_matrix(path: str | Path) -> Matrix:
     """Load measured bench data from a CSV or XLSX file.
 
-    The file needs columns ``angle``, ``load`` and ``SG1``..``SG10``
-    (case-insensitive, any order; extra columns are ignored). For a workbook,
-    the first sheet is read. Values are kept exactly as read.
+    The file needs an ``angle`` column (or ``load_angle``), a ``load`` column
+    (or ``target_load``) and its strain columns, case-insensitive and in any
+    order. Strain columns are either ``SG1``..``SG10``, or one column per gauge
+    reading named ``<letters><number>`` with an optional ``_max`` / ``_min``
+    (``la1_max, la1_min, ...``), in any number from two up. Other columns are
+    ignored and noted. A gauge column that is empty in some rows is dropped,
+    with a warning, so a model trains only on gauges every row has. For a
+    workbook, the first sheet is read. Values are kept exactly as read.
 
     Args:
         path: Path to a ``.csv`` or ``.xlsx`` file.
@@ -263,7 +286,9 @@ def load_matrix(path: str | Path) -> Matrix:
             a cell is not a finite number. The message names each offending
             row and column; ``issues`` carries them individually.
     """
-    return _matrix_from_import(load_matrix_file(Path(path)), "measured")
+    return _matrix_from_import(
+        load_matrix_file(Path(path), layout="auto"), "measured"
+    )
 
 
 def generate_matrix(
@@ -336,7 +361,8 @@ class ModelMeta:
         data_source: ``"measured"`` or ``"synthetic"``.
         data_hash: SHA-256 of the training data (see :attr:`Matrix.data_hash`).
         n_rows: Rows in the training data.
-        feature_range: Per-gauge ``[min, max]`` of the training data; what
+        feature_range: Per-column ``[min, max]`` of the training data, keyed
+            by strain column in the order the model reads them; what
             :func:`recommend` checks a target against.
         parent_model_id: The model this one was fine-tuned from, if any.
         lineage: Fine-tuning record (base and new data hashes, options).
@@ -356,6 +382,16 @@ class ModelMeta:
     lineage: dict = field(default_factory=dict)
     versions: dict = field(default_factory=dict)
     created_at: str = ""
+
+    @property
+    def features(self) -> list[str]:
+        """The strain columns the model reads, in order.
+
+        Taken from ``feature_range``, whose keys are the training matrix's
+        columns in order. A model with no recorded range predates other
+        layouts, so it reads SG1..SG10.
+        """
+        return list(self.feature_range) if self.feature_range else list(SG_COLUMNS)
 
     def to_dict(self) -> dict:
         """JSON-safe form, as written to ``model_meta.json``."""
@@ -396,18 +432,29 @@ class Model:
         return self.meta.data_source == "synthetic"
 
     def predict(self, X: Any) -> np.ndarray:
-        """Predict ``[angle, load]`` for rows of ten gauge readings.
+        """Predict ``[angle, load]`` for rows of strain readings.
 
         Args:
-            X: Array-like of shape ``(n, 10)``: SG1..SG10 in microstrain, in
-                the same physical gauge order the model was trained with.
+            X: Array-like of shape ``(n, len(model.meta.features))``:
+                microstrain, in the column order the model was trained with.
 
         Returns:
             Array of shape ``(n, 2)``: angle (degrees) and load (kN). These are
             raw predictions — not snapped to any envelope, not range-checked.
             Use :func:`recommend` for a setting to act on.
+
+        Raises:
+            ValueError: A row does not hold one value per strain column.
         """
-        return np.atleast_2d(self.regressor.predict(np.asarray(X, dtype=float)))
+        X = np.atleast_2d(np.asarray(X, dtype=float))
+        width = len(self.meta.features)
+        if X.shape[1] != width:
+            raise ValueError(
+                f"this model reads {width} strain values per row "
+                f"({self.meta.features[0]}..{self.meta.features[-1]}), "
+                f"got {X.shape[1]}"
+            )
+        return np.atleast_2d(self.regressor.predict(X))
 
 
 @dataclass(frozen=True, eq=False)
@@ -470,7 +517,7 @@ def train(
     on_epoch: EpochCallback | None = None,
     **hyperparams: Any,
 ) -> TrainResult:
-    """Train a model that maps ten strain readings to (angle, load).
+    """Train a model that maps the matrix's strain readings to (angle, load).
 
     Whole angle levels are held out for scoring. The result always carries a
     model; read ``result.verdict.beats_baseline`` before trusting it.
@@ -559,21 +606,57 @@ def _base_data(model: Model, base_matrix: Matrix | None) -> Matrix | None:
 
 def _training_arrays(matrix: Matrix) -> tuple[np.ndarray, np.ndarray]:
     return (
-        matrix.data[SG_COLUMNS].to_numpy(dtype=float),
+        matrix.data[feature_columns(matrix.data)].to_numpy(dtype=float),
         matrix.data[["angle", "load"]].to_numpy(dtype=float),
     )
+
+
+def _aligned(matrix: Matrix, names: list[str]) -> Matrix:
+    """`matrix` cut down to the strain columns `names`, in that order."""
+    if list(matrix.features) == list(names):
+        return matrix
+    return replace(
+        matrix,
+        data=matrix.data[["index", "angle", "load", *names]],
+        data_hash="",
+    )
+
+
+def _finetune_features(model: Model, new_matrix: Matrix) -> list[str]:
+    """The model's strain columns, once the new data is known to carry them all.
+
+    Fine-tuning is accepted only when it beats the base model on held-out new
+    data, and the base model cannot be scored on rows that lack a column it
+    reads. So new data with fewer gauges is refused for both tiers; the way to
+    a model on the shared gauges is to train one on the concatenated data,
+    where `Matrix.from_dataframe` drops the gauges some rows lack. Extra
+    columns in the new data are simply not used.
+    """
+    wanted = model.meta.features
+    have = set(new_matrix.features)
+    missing = [name for name in wanted if name not in have]
+    if missing:
+        raise MatrixError(
+            "new_matrix lacks strain column(s) this model reads: "
+            f"{', '.join(missing)}. A fine-tuned model is only kept if it "
+            "beats the base model on the new data, and the base model cannot "
+            "be scored without those columns. To use only the gauges both "
+            "sets have, train a new model on the two sets concatenated "
+            "(Matrix.from_dataframe drops the gauges some rows lack)."
+        )
+    return wanted
 
 
 def _combined(base: Matrix | None, new: Matrix) -> Matrix:
     """Base rows followed by new rows: the data a fine-tuned model stands on."""
     if base is None:
         return new
-    columns = ["angle", "load", *SG_COLUMNS]
+    columns = ["angle", "load", *feature_columns(new.data)]
     frame = pd.concat([base.data[columns], new.data[columns]], ignore_index=True)
     frame.insert(0, "index", range(len(frame)))
     both_measured = base.source == "measured" and new.source == "measured"
     return Matrix(
-        data=frame[MATRIX_COLUMNS],
+        data=frame[["index", *columns]],
         source="measured" if both_measured else "synthetic",
     )
 
@@ -663,6 +746,9 @@ def finetune(
     tier = model.tier
     hyperparams = dict(model.meta.hyperparameters)
     base = _base_data(model, base_matrix)
+    names = _finetune_features(model, new_matrix)
+    new_matrix = _aligned(new_matrix, names)
+    base = None if base is None else _aligned(base, names)
 
     X_train, X_test, y_train, y_test = split_for_training(new_matrix.data, seed)
     fit_X, fit_y = X_train, y_train
@@ -868,8 +954,40 @@ def tune(
     )
 
 
+def _target_values(target, names: list[str]) -> list[float]:
+    """A target as plain values in the model's column order.
+
+    A mapping is matched by column name, ignoring case and surrounding spaces.
+    A name the model reads and the mapping lacks is an error; a name the
+    mapping has and the model does not read is ignored with a warning, since a
+    target may carry gauges a model narrowed to shared gauges no longer uses.
+    """
+    if not isinstance(target, Mapping):
+        return [float(value) for value in target]
+    given = {str(key).strip().lower(): value for key, value in target.items()}
+    values = []
+    for name in names:
+        if name.lower() not in given:
+            raise TargetError(
+                name,
+                f"target has no value for {name} — this model reads "
+                f"{', '.join(names)}",
+            )
+        values.append(float(given.pop(name.lower())))
+    if given:
+        warnings.warn(
+            f"target value(s) ignored — this model does not read "
+            f"{', '.join(sorted(given))}",
+            UserWarning,
+            stacklevel=3,
+        )
+    return values
+
+
 def recommend(
-    model: Model, target: list[float], envelope: Envelope
+    model: Model,
+    target: list[float] | Mapping[str, float],
+    envelope: Envelope,
 ) -> Recommendation:
     """Recommend the machine setting for a target strain vector.
 
@@ -878,8 +996,13 @@ def recommend(
 
     Args:
         model: A trained model.
-        target: Ten positive strain values (microstrain), SG1..SG10, in the
-            same physical gauge order the model was trained with.
+        target: The strain values (microstrain) to reach: either a list, one
+            value per column of ``model.meta.features`` in that order, or a
+            mapping ``{column: value}`` (names are matched ignoring case;
+            columns the model does not read are ignored with a warning).
+            Values may be negative for a model trained on measured data; a
+            model trained on generated data keeps the generator's rule of ten
+            positive values.
         envelope: The settings the machine can reach. The prediction is
             snapped to the nearest grid point (ties snap toward the minimum).
 
@@ -887,12 +1010,14 @@ def recommend(
         The recommendation. ``angle``/``load`` are snapped; ``raw_angle``/
         ``raw_load`` are the model's own prediction; ``in_envelope`` says
         whether that raw prediction was inside the envelope; ``out_of_range``
-        names gauges whose target lies outside the training data (the model is
-        extrapolating there); ``synthetic`` is True for a model trained on
+        names strain columns whose target lies outside the training data (the
+        model is extrapolating there, so do not act on it without widening the
+        sweep); ``synthetic`` is True for a model trained on
         synthetic data.
 
     Raises:
-        TargetError: The target is not ten finite positive numbers.
+        TargetError: The target does not hold one finite number per strain
+            column the model reads. ``field`` names the offending column.
         EnvelopeError: The envelope is invalid.
 
     Warns:
@@ -900,8 +1025,12 @@ def recommend(
             ``out_of_range`` could not be checked and is empty.
     """
     model = _require_model(model)
-    target = [float(value) for value in target]
-    validate_target(target)
+    names = model.meta.features
+    target = _target_values(target, names)
+    if model.synthetic and names == SG_COLUMNS:
+        validate_target(target)
+    else:
+        validate_reading(target, names)
     envelope.validate()
     if model.meta.feature_range is None:
         warnings.warn(
@@ -917,6 +1046,7 @@ def recommend(
         envelope,
         synthetic=model.synthetic,
         feature_range=model.meta.feature_range,
+        names=names,
     )
 
 
@@ -1048,7 +1178,7 @@ def _reconstructed_meta(folder: Path, tier: str, regressor, run_meta: dict) -> M
     data_hash, n_rows, feature_range = "", int(run_meta.get("matrix_rows") or 0), None
     matrix_path = folder / RUN_MATRIX_FILE
     if matrix_path.is_file():
-        result = load_matrix_file(matrix_path)
+        result = load_matrix_file(matrix_path, layout="auto")
         if not result.errors:
             data_hash = _hash_matrix(result.df)
             n_rows = len(result.df)
@@ -1155,7 +1285,9 @@ def _stored_data(folder: Path, meta: ModelMeta) -> Matrix | None:
     if not path.is_file():
         return None
     try:
-        stored = _matrix_from_import(load_matrix_file(path), meta.data_source)
+        stored = _matrix_from_import(
+            load_matrix_file(path, layout="auto"), meta.data_source
+        )
     except MatrixError as exc:
         warnings.warn(
             f"{TRAINING_DATA_FILE} beside this model could not be read and is "

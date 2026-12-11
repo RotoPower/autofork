@@ -39,8 +39,7 @@ from autofork.core.training import EpochCallback, EpochUpdate
 
 PCR_TIER = "pcr"
 MODEL_TYPE = "PCR"
-# SG1..SG10 in, (angle, load) out.
-N_FEATURES = 10
+# Strain readings in (as many as the matrix carries), (angle, load) out.
 N_OUTPUTS = 2
 # Folds each candidate component count is scored on.
 CV_FOLDS = 5
@@ -48,9 +47,9 @@ CV_FOLDS = 5
 AUTO = "auto"
 
 # Largest k the sweep considers, and the largest the schema offers. Named rather
-# than left implicit in N_FEATURES: the polynomial expansion raises the feature
-# count to 65, and the cap must not follow it -- k=10 is already full rank on the
-# unexpanded block and scores no better than k=2.
+# than left implicit in the feature count: the polynomial expansion raises ten
+# features to 65, and the cap must not follow it -- k=10 is already full rank on
+# the unexpanded block and scores no better than k=2.
 MAX_COMPONENTS = 10
 
 HEAD_LINEAR = "linear"
@@ -65,18 +64,25 @@ SCALERS = {
 }
 
 
-def component_ceiling(n_train: int) -> int:
+def component_ceiling(n_train: int, n_features: int | None = None) -> int:
     """Most components the sweep will consider for `n_train` rows.
 
     Bounded by the rank of the centred data and by MAX_COMPONENTS; the `- 1` is
     the degree of freedom mean-centring removes. Never returns 0, so a
     degenerate call still yields one fittable candidate.
 
+    `n_features` is the matrix's own strain-column count. It only bites below
+    MAX_COMPONENTS -- a bench with four gauges in common has four directions to
+    keep, and PCA refuses to be asked for more.
+
     Deliberately not bounded by the *expanded* feature count: with
     `poly_degree=2` there are 65 features, and following that would make the
     sweep six times longer for components the flat CV surface cannot rank.
     """
-    return max(1, min(int(n_train) - 1, MAX_COMPONENTS))
+    ceiling = min(int(n_train) - 1, MAX_COMPONENTS)
+    if n_features is not None:
+        ceiling = min(ceiling, int(n_features))
+    return max(1, ceiling)
 
 
 def angle_folds(y, seed: int, n_folds: int = CV_FOLDS) -> list[np.ndarray]:
@@ -244,7 +250,7 @@ class PCRRegressor:
             train = ~held
             # A fold trains on fewer rows than the whole set, so its own
             # ceiling can bite before the sweep's does.
-            fold_k = min(k, component_ceiling(int(train.sum())))
+            fold_k = min(k, component_ceiling(int(train.sum()), X.shape[1]))
             pipe = self._pipeline(fold_k).fit(X[train], y[train])
             losses.append(scaled_mse(pipe.predict(X[held]), y[held], scales))
         return float(np.mean(losses))
@@ -252,7 +258,7 @@ class PCRRegressor:
     def fit(self, X, y, on_epoch: EpochCallback | None = None) -> None:
         X = np.asarray(X, dtype=float)
         y = np.asarray(y, dtype=float)
-        self.n_max_ = component_ceiling(len(X))
+        self.n_max_ = component_ceiling(len(X), X.shape[1])
         # Below CV_FOLDS + 1 rows there is nothing worth holding out, and the
         # sweep monitors the training loss instead.
         folds = selection_folds(y, self.seed) if len(X) > CV_FOLDS else []

@@ -67,8 +67,11 @@ it must not be used. See [Reading the metrics](guides/metrics.md).
 ## 4. Ask for a recommendation
 
 Give the model the strain vector you want to reach, and the settings the
-machine can actually be set to. The target is ten finite, positive values,
-SG1 to SG10, in microstrain; anything else raises `TargetError`.
+machine can actually be set to. The target is one finite value per strain
+column the model reads (`model.meta.features`), in microstrain, as a list in
+that order or as a `{column: value}` mapping; anything else raises
+`TargetError`. For this generated matrix that is ten positive values, SG1 to
+SG10.
 
 ```python
 target = [float(value) for value in matrix.data.loc[30, "SG1":"SG10"]]
