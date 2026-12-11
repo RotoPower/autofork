@@ -18,6 +18,21 @@ and may change without notice.
       heading: "autofork.load_matrix"
       toc_label: "load_matrix"
 
+::: autofork.api.validate_matrix
+    options:
+      heading: "autofork.validate_matrix"
+      toc_label: "validate_matrix"
+
+::: autofork.api.ValidationReport
+    options:
+      heading: "autofork.ValidationReport"
+      toc_label: "ValidationReport"
+
+::: autofork.core.matrix_import.ImportIssue
+    options:
+      heading: "autofork.ImportIssue"
+      toc_label: "ImportIssue"
+
 ::: autofork.api.generate_matrix
     options:
       heading: "autofork.generate_matrix"

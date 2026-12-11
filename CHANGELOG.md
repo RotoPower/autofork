@@ -27,8 +27,10 @@ internals of the library and the desktop app and may change in any release.
 
 ## 0.3.0
 
-Bench data in its own layout, and a recommendation that is the regression
-itself. One breaking change: `recommend` no longer snaps by default.
+Bench data in its own layout, a recommendation that is the regression itself,
+and data that is validated before it loads. Two breaking changes: `recommend`
+no longer snaps by default, and `load_matrix` refuses some files it used to
+accept.
 
 ### Added
 
@@ -43,6 +45,15 @@ itself. One breaking change: `recommend` no longer snaps by default.
   can be concatenated and train one model on the gauges every row has.
 - `recommend` accepts the target as a mapping `{column: value}` as well as a
   list. `Recommendation.out_of_range` names the model's own columns.
+- **`validate_matrix(path_or_dataframe)`** checks bench data without loading
+  it and returns a `ValidationReport`: `ok`, `errors`, `warnings`, `notes`,
+  `rows`, `features` and a printable `summary()`. It runs exactly the checks
+  `load_matrix` runs and never raises for what the data contains.
+- **Every finding has a `check` code** (`"negative_load"`, `"outlier"`, …) on
+  `ImportIssue`, now exported, so findings can be filtered without matching
+  message text. `MatrixError.issues` carries the same objects.
+- **New warnings** in `matrix.warnings`: an angle × load combination with no
+  row, and strain values far from the rest of their column.
 
 ### Changed
 
@@ -64,6 +75,18 @@ itself. One breaking change: `recommend` no longer snaps by default.
   columns. A file with all ten is unchanged, an empty cell still an error.
 - Hybrid models record their input width in `model_arch.json`. Models saved
   by earlier versions load unchanged.
+- **Breaking: more data is refused.** `load_matrix`,
+  `Matrix.from_dataframe` and the desktop app's Import now raise or report an
+  error for a negative load, a row repeated value for value, a cycle maximum
+  below its minimum (`la1_max < la1_min`), a strain column holding one value
+  in every row, a column header typed twice, and an empty row between data
+  rows. Each was loaded silently before. Rows that repeat an angle and load
+  with different strain are still kept and noted.
+- An empty row is reported once, by row, instead of once per column, and no
+  longer shifts the row numbers of later findings. Empty rows at the end of a
+  file are ignored.
+- Clearer messages for an empty file, a semicolon- or tab-separated CSV, and a
+  number written with a decimal comma.
 
 ## 0.2.1
 

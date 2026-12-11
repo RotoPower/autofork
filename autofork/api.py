@@ -53,6 +53,8 @@ from autofork.core.hyperparams import (
 )
 from autofork.core.matrix import SG_COLUMNS, build_matrix, feature_columns
 from autofork.core.matrix_import import (
+    ImportIssue,
+    ImportResult,
     format_error_report,
     load_matrix_file,
     parse_frame,
@@ -242,8 +244,9 @@ class Matrix:
             The validated matrix.
 
         Raises:
-            MatrixError: A required column is missing or a cell is not a
-                finite number. ``issues`` lists each problem.
+            MatrixError: A required column is missing, a cell is not a
+                finite number, or the values break one of the rules
+                :func:`load_matrix` lists. ``issues`` lists each problem.
         """
         return _matrix_from_import(
             parse_frame(df, filename="<DataFrame>", layout="auto"),
@@ -282,13 +285,120 @@ def load_matrix(path: str | Path) -> Matrix:
         The matrix, flagged ``source="measured"``. Check ``matrix.warnings``.
 
     Raises:
-        MatrixError: The file cannot be read, a required column is missing, or
-            a cell is not a finite number. The message names each offending
-            row and column; ``issues`` carries them individually.
+        MatrixError: The file cannot be read, a required column is missing, a
+            cell is not a finite number, or the values break a rule no bench
+            data can (a negative load, a repeated row, a cycle maximum below
+            its minimum, a strain column that never changes). The message
+            names each offending row and column; ``issues`` carries them
+            individually. :func:`validate_matrix` returns the same findings
+            without raising.
     """
     return _matrix_from_import(
         load_matrix_file(Path(path), layout="auto"), "measured"
     )
+
+
+@dataclass(frozen=True)
+class ValidationReport:
+    """What :func:`validate_matrix` found in a file or table.
+
+    Attributes:
+        issues: Every finding, in the order the checks ran. Each has a
+            ``kind`` (``"error"``, ``"warning"`` or ``"info"``), a ``message``,
+            a ``check`` naming the rule (``"negative_load"``, ``"outlier"``,
+            ...) and, where they apply, the spreadsheet ``row`` (the header is
+            row 1) and the ``column``.
+        rows: Data rows that would be loaded; 0 when the data is refused.
+        features: The strain columns a model would read; empty when refused.
+        name: The file name, or ``"<DataFrame>"``.
+    """
+
+    issues: tuple[ImportIssue, ...] = ()
+    rows: int = 0
+    features: tuple[str, ...] = ()
+    name: str = ""
+
+    def _of_kind(self, kind: str) -> tuple[ImportIssue, ...]:
+        return tuple(i for i in self.issues if i.kind == kind)
+
+    @property
+    def ok(self) -> bool:
+        """True when :func:`load_matrix` would accept this data."""
+        return not self.errors
+
+    @property
+    def errors(self) -> tuple[ImportIssue, ...]:
+        """Findings that refuse the load."""
+        return self._of_kind("error")
+
+    @property
+    def warnings(self) -> tuple[ImportIssue, ...]:
+        """Findings worth a look; the data loads anyway."""
+        return self._of_kind("warning")
+
+    @property
+    def notes(self) -> tuple[ImportIssue, ...]:
+        """Neutral information (ignored extra columns, repeated settings)."""
+        return self._of_kind("info")
+
+    def summary(self) -> str:
+        """The whole report as text, one finding per line, ready to print."""
+        if self.ok:
+            head = (f"{self.name}: valid — {self.rows} rows, "
+                    f"{len(self.features)} strain columns")
+        else:
+            head = f"{self.name}: refused — {len(self.errors)} error(s)"
+        lines = [head]
+        for label, found in (("error", self.errors),
+                             ("warning", self.warnings),
+                             ("note", self.notes)):
+            lines += [f"  {label}: {issue.message}" for issue in found]
+        return "\n".join(lines)
+
+
+def _report_from_import(result: ImportResult) -> ValidationReport:
+    return ValidationReport(
+        issues=tuple(result.issues),
+        rows=0 if result.df is None else len(result.df),
+        features=tuple(result.features) if result.df is not None else (),
+        name=result.filename,
+    )
+
+
+def validate_matrix(data: str | Path | pd.DataFrame) -> ValidationReport:
+    """Check bench data without loading it.
+
+    Runs exactly the checks :func:`load_matrix` and
+    :meth:`Matrix.from_dataframe` run, and returns every finding instead of
+    raising on the first refusal. Use it to show a file's problems to whoever
+    supplied it, or to gate a pipeline step::
+
+        report = autofork.validate_matrix("bench.csv")
+        if not report.ok:
+            print(report.summary())
+
+    Refused (``report.ok`` is False): an unreadable or empty file, a missing or
+    repeated column, a cell that is not a finite number, an empty row between
+    data rows, a negative load, a row repeated value for value, a cycle
+    maximum below its minimum (``la1_max < la1_min``), a strain column holding
+    one value throughout. Warned about, and loaded anyway: few rows or angle
+    levels, uneven level spacing, an angle x load combination with no row,
+    strain values far from the rest of their column, a gauge column dropped
+    because some rows lack it.
+
+    It cannot see a wrong unit or two gauge columns swapped.
+
+    Args:
+        data: Path to a ``.csv`` or ``.xlsx`` file, or a DataFrame.
+
+    Returns:
+        The report. Never raises for what the data contains.
+    """
+    if isinstance(data, pd.DataFrame):
+        result = parse_frame(data, filename="<DataFrame>", layout="auto")
+    else:
+        result = load_matrix_file(Path(data), layout="auto")
+    return _report_from_import(result)
 
 
 def generate_matrix(
@@ -1324,6 +1434,7 @@ __all__ = [
     "EnvelopeError",
     "EpochUpdate",
     "HyperparamError",
+    "ImportIssue",
     "Matrix",
     "MatrixError",
     "MissingExtraError",
@@ -1334,6 +1445,7 @@ __all__ = [
     "SyntheticDataWarning",
     "TargetError",
     "TrainResult",
+    "ValidationReport",
     "finetune",
     "generate_matrix",
     "load_matrix",
@@ -1342,4 +1454,5 @@ __all__ = [
     "save_model",
     "train",
     "tune",
+    "validate_matrix",
 ]

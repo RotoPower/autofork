@@ -75,10 +75,46 @@ file with all of `SG1` .. `SG10`, where an empty cell stays an error.
 
 The desktop app reads only the `SG1` .. `SG10` layout for now.
 
+## Check a file before loading
+
+`validate_matrix` runs every check below and returns what it found instead of
+raising. It takes a file path or a DataFrame:
+
+```python
+import autofork
+
+report = autofork.validate_matrix("bench.csv")
+print(report.summary())          # one line per finding
+
+if report.ok:
+    matrix = autofork.load_matrix("bench.csv")
+else:
+    for issue in report.errors:
+        print(issue.check, issue.row, issue.column, issue.message)
+```
+
+Each finding has a `check` code that does not change between releases, so a
+script can react to one kind of finding (`"negative_load"`, `"outlier"`)
+without reading the message.
+
 ## What must be true
 
-Every cell in the required columns must be a finite number. A file that
-breaks this is refused with a `MatrixError`:
+Data that breaks one of these rules is refused:
+
+| Rule | `check` |
+|---|---|
+| The file can be read and has a header and at least one data row | `empty_file`, `unreadable`, `no_rows` |
+| Columns are separated by commas (CSV) | `separator` |
+| `angle`, `load` and at least two strain columns are present | `missing_column`, `too_few_gauges` |
+| No column the library reads appears twice | `duplicate_column` |
+| Every cell it reads is a finite number, with a point as the decimal separator | `not_a_number` |
+| No empty row between data rows (empty rows at the end are ignored) | `empty_row` |
+| Load is zero or positive. Angle may be negative | `negative_load` |
+| No row repeats another value for value | `duplicate_row` |
+| A gauge's `_max` is not below its `_min` in the same row | `max_below_min` |
+| No strain column holds one value in every row | `constant_column` |
+
+`load_matrix` raises a `MatrixError` carrying every broken rule at once:
 
 ```python
 import autofork
@@ -103,6 +139,15 @@ These do not stop the load. They are returned in `matrix.warnings`:
 | Fewer than 4 distinct angle levels | Whole angle levels cannot be held out for scoring, so the scores fall back to a weaker random split. |
 | Uneven spacing between levels | The envelope guess may be wrong. Check it. |
 | Values that jitter around a level | Readings such as 29.98 and 30.02 are kept as they are, not merged. |
+| An angle × load combination with no row | The sweep has a hole there; the model interpolates across it. |
+| Strain values far from the rest of their column | More than six robust standard deviations from the column's median. Often a typing slip or a dropped signal; check the bench record. |
+| A gauge column dropped | Some rows have no value for it. See above. |
+
+Rows that repeat an angle and load with different strain are kept and listed in
+`matrix.notes`: measuring a setting twice is legitimate.
+
+The checks cannot see a wrong unit or two gauge columns swapped. See
+[Safety and data contract](../safety.md).
 
 **Values are stored exactly as read.** The library never rounds, snaps or
 averages your data.

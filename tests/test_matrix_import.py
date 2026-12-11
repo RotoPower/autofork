@@ -6,7 +6,7 @@ import pandas as pd
 import pytest
 
 from autofork.core.matrix import MATRIX_COLUMNS, SG_COLUMNS
-from autofork.core.matrix_import import load_matrix_file
+from autofork.core.matrix_import import load_matrix_file, parse_frame
 
 
 def make_df(angles=(30, 40, 50, 60), loads=(0, 20, 40)):
@@ -268,7 +268,8 @@ def test_jittered_grid_guesses_inc_from_cluster_centres(tmp_path):
     i = 0
     for level in range(30, 151, 10):
         for load in (0, 50, 100):
-            rows.append([i, level + offsets[i % 3], load, *[100.0] * 10])
+            rows.append([i, level + offsets[i % 3], load,
+                         *[100.0 + i + k for k in range(10)]])
             i += 1
     df = pd.DataFrame(rows, columns=MATRIX_COLUMNS)
     path = tmp_path / "matrix.csv"
@@ -358,7 +359,8 @@ def test_warns_below_four_angle_levels(tmp_path):
 def test_warns_jitter_pathology_when_levels_exceed_half_the_rows(tmp_path):
     rows = []
     for i in range(30):
-        rows.append([i, 30 + i * 1.7, (0 if i % 2 else 50), *[100.0] * 10])
+        rows.append([i, 30 + i * 1.7, (0 if i % 2 else 50),
+                     *[100.0 + i + k for k in range(10)]])
     df = pd.DataFrame(rows, columns=MATRIX_COLUMNS)
     path = tmp_path / "matrix.csv"
     df.to_csv(path, index=False)
@@ -379,7 +381,10 @@ def test_warns_non_uniform_spacing_marks_inc_a_guess(tmp_path):
 
 def test_duplicate_angle_load_rows_are_counted_as_info(tmp_path):
     df = make_df(angles=(30, 40, 50, 60), loads=(0, 20, 40))
-    df = pd.concat([df, df.iloc[[0, 1]]], ignore_index=True)
+    # The same two settings measured again: same angle and load, new strain.
+    again = df.iloc[[0, 1]].copy()
+    again[SG_COLUMNS] += 0.5
+    df = pd.concat([df, again], ignore_index=True)
     path = tmp_path / "matrix.csv"
     df.to_csv(path, index=False)
 
@@ -410,3 +415,211 @@ def test_min_rows_constant_mirrors_training_worker():
     from autofork.workers.training_worker import MIN_ROWS
 
     assert MIN_TRAIN_ROWS == MIN_ROWS
+
+
+# ---- content rules: certainly wrong, so they block -----------------------
+
+
+def bench_df(angles=(-6, 0, 6, 12), loads=(10, 20, 30)):
+    """A bench-layout matrix: two gauges, a cycle max and min each."""
+    rows = []
+    i = 0
+    for a in angles:
+        for l in loads:
+            rows.append([a, l, 50.0 + i, -40.0 - i, 80.0 + 2 * i, -10.0 - i])
+            i += 1
+    return pd.DataFrame(rows, columns=[
+        "load_angle", "target_load", "la1_max", "la1_min", "la2_max", "la2_min"])
+
+
+def checks(result, kind="error"):
+    return [i.check for i in result.issues if i.kind == kind]
+
+
+def test_clean_grid_passes_every_new_check(tmp_path):
+    path = tmp_path / "matrix.csv"
+    make_df(angles=(30, 40, 50, 60, 70), loads=(0, 10, 20, 30, 40)).to_csv(
+        path, index=False)
+
+    result = load_matrix_file(path)
+
+    assert result.errors == []
+    assert result.warnings == []
+
+
+def test_negative_load_blocks_with_row_and_column(tmp_path):
+    df = make_df()
+    df.loc[4, "load"] = -5.0
+    path = tmp_path / "matrix.csv"
+    df.to_csv(path, index=False)
+
+    result = load_matrix_file(path)
+
+    assert result.df is None
+    issue = result.errors[0]
+    assert (issue.check, issue.row, issue.column) == ("negative_load", 6, "load")
+    assert "cannot be negative" in issue.message
+
+
+def test_negative_angle_is_allowed():
+    result = parse_frame(bench_df(), layout="auto")
+
+    assert result.errors == []
+
+
+def test_exact_duplicate_row_blocks_naming_both_rows(tmp_path):
+    df = make_df()
+    df = pd.concat([df, df.iloc[[2]]], ignore_index=True)
+    path = tmp_path / "matrix.csv"
+    df.to_csv(path, index=False)
+
+    result = load_matrix_file(path)
+
+    assert checks(result) == ["duplicate_row"]
+    assert result.errors[0].row == 14
+    assert "row 14 repeats row 4" in result.errors[0].message
+
+
+def test_cycle_max_below_min_blocks():
+    df = bench_df()
+    df.loc[3, ["la2_max", "la2_min"]] = [1.0, 5.0]
+
+    result = parse_frame(df, layout="auto")
+
+    assert checks(result) == ["max_below_min"]
+    issue = result.errors[0]
+    assert (issue.row, issue.column) == (5, "la2_max")
+    assert "la2_min" in issue.message
+
+
+def test_constant_strain_column_blocks(tmp_path):
+    df = make_df()
+    df["SG7"] = 250.0
+    path = tmp_path / "matrix.csv"
+    df.to_csv(path, index=False)
+
+    result = load_matrix_file(path)
+
+    assert checks(result) == ["constant_column"]
+    assert result.errors[0].column == "SG7"
+
+
+def test_exactly_repeated_header_blocks(tmp_path):
+    path = tmp_path / "matrix.csv"
+    lines = make_df().to_csv(index=False).splitlines()
+    lines[0] = lines[0].replace("SG2", "SG1")  # two columns both named SG1
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    result = load_matrix_file(path)
+
+    assert "duplicate_column" in checks(result)
+
+
+def test_empty_file_has_its_own_message(tmp_path):
+    path = tmp_path / "matrix.csv"
+    path.write_text("", encoding="utf-8")
+
+    result = load_matrix_file(path)
+
+    assert checks(result) == ["empty_file"]
+    assert "file is empty" in result.errors[0].message
+
+
+def test_semicolon_file_is_diagnosed_as_such(tmp_path):
+    path = tmp_path / "matrix.csv"
+    make_df().to_csv(path, index=False, sep=";", decimal=",")
+
+    result = load_matrix_file(path)
+
+    assert checks(result) == ["separator"]
+    assert "';'" in result.errors[0].message
+
+
+def test_decimal_comma_cell_is_named(tmp_path):
+    df = make_df().astype(object)
+    df.loc[1, "SG3"] = "101,5"
+    path = tmp_path / "matrix.csv"
+    df.to_csv(path, index=False)
+
+    result = load_matrix_file(path)
+
+    assert checks(result) == ["not_a_number"]
+    assert "decimal separator" in result.errors[0].message
+
+
+def test_empty_row_in_the_middle_is_one_error_with_true_row_numbers(tmp_path):
+    path = tmp_path / "matrix.csv"
+    lines = make_df().to_csv(index=False).splitlines()
+    lines.insert(3, "")              # a blank line where row 4 should be
+    lines[6] = lines[6].replace("104.5", "oops")
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    result = load_matrix_file(path)
+
+    assert checks(result) == ["empty_row", "not_a_number"]
+    assert result.errors[0].row == 4
+    # The blank line is counted, so the bad cell keeps its spreadsheet row.
+    assert result.errors[1].row == 7
+
+
+def test_trailing_empty_rows_are_dropped_silently(tmp_path):
+    path = tmp_path / "matrix.csv"
+    lines = make_df().to_csv(index=False).splitlines()
+    lines += ["", "," * 12]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    result = load_matrix_file(path)
+
+    assert result.errors == []
+    assert len(result.df) == 12
+
+
+def test_empty_row_in_bench_layout_does_not_drop_every_gauge():
+    df = bench_df()
+    df.loc[5] = np.nan
+
+    result = parse_frame(df, layout="auto")
+
+    assert checks(result) == ["empty_row"]
+    assert checks(result, "warning") == []
+
+
+# ---- content advisories: unusual, so they only warn ----------------------
+
+
+def test_outlier_warns_and_still_loads(tmp_path):
+    df = make_df(angles=(30, 40, 50, 60, 70), loads=(0, 10, 20, 30, 40))
+    df.loc[7, "SG4"] = 9000.0
+    path = tmp_path / "matrix.csv"
+    df.to_csv(path, index=False)
+
+    result = load_matrix_file(path)
+
+    assert result.errors == []
+    warning = [w for w in result.warnings if w.check == "outlier"][0]
+    assert (warning.column, warning.row) == ("SG4", 9)
+
+
+def test_incomplete_grid_warns_with_the_missing_point(tmp_path):
+    df = make_df(angles=(30, 40, 50, 60, 70), loads=(0, 10, 20, 30, 40))
+    df = df[~((df["angle"] == 50) & (df["load"] == 20))]
+    path = tmp_path / "matrix.csv"
+    df.to_csv(path, index=False)
+
+    result = load_matrix_file(path)
+
+    assert result.errors == []
+    warning = [w for w in result.warnings if w.check == "incomplete_grid"][0]
+    assert "1 of 25" in warning.message
+    assert "angle 50, load 20" in warning.message
+
+
+def test_every_issue_carries_a_check_code(tmp_path):
+    df = make_df(angles=(30, 40), loads=(0, 20))        # few rows, few levels
+    df["extra"] = 1
+    path = tmp_path / "matrix.csv"
+    df.to_csv(path, index=False)
+
+    result = load_matrix_file(path)
+
+    assert result.issues and all(i.check for i in result.issues)
