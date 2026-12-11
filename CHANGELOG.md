@@ -25,6 +25,11 @@ internals of the library and the desktop app and may change in any release.
 
 ## Unreleased
 
+## 0.3.0
+
+Bench data in its own layout, and a recommendation that is the regression
+itself. One breaking change: `recommend` no longer snaps by default.
+
 ### Added
 
 - **Bench data in its own layout.** `load_matrix` and `Matrix.from_dataframe`

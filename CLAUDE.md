@@ -942,7 +942,7 @@ out **−0.58 on that same run** — with 11 angle levels the holdout is 2 level
 and R² against the mean of two adjacent levels is degenerate. Read MAE on a
 grid this small. Verified with `tests/library` plus the import, matrix,
 model, recommend, worker and tuning files; **not** run:
-`tests/test_training_studio*.py`, the widget tests, and the full suite. Not done: version bump (the entry sits under Unreleased), and the
+`tests/test_training_studio*.py`, the widget tests, and the full suite. Version 0.3.0 (minor, for the `recommend` break). Not done: the
 app's target form and table for other widths.
 
 ## What AutoFork Is
