@@ -37,10 +37,12 @@ for warning in matrix.warnings:
     print("warning:", warning)
 ```
 
-`load_matrix` checks every cell. A missing column or a value that is not a
-finite number raises `MatrixError`, and the message names the row and column.
-Things that are suspicious but usable — few rows, irregular spacing — come back
-in `matrix.warnings` instead.
+`load_matrix` validates the data before it loads. A missing column, a value
+that is not a finite number, a negative load or a repeated row raises
+`MatrixError`, and the message names the row and column. Things that are
+suspicious but usable — few rows, irregular spacing, outliers — come back in
+`matrix.warnings` instead. To see every finding without loading, call
+`autofork.validate_matrix("bench.csv")`.
 
 A matrix loaded from a file is flagged `source="measured"`.
 

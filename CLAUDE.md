@@ -945,6 +945,47 @@ model, recommend, worker and tuning files; **not** run:
 `tests/test_training_studio*.py`, the widget tests, and the full suite. Version 0.3.0 (minor, for the `recommend` break). Not done: the
 app's target form and table for other widths.
 
+Data is validated before it loads (2026-12-11): `core/matrix_import.py` gained
+content rules on top of the cell checks, and the library a ninth public
+function, `validate_matrix(path_or_df) -> ValidationReport`, which returns the
+findings `load_matrix` would raise. The eight frozen signatures did not move.
+Released as part of 0.3.0, which had not been tagged or published (user
+decision, same day). **Tiered by the user's decision**: what is certainly wrong
+blocks, what is merely unusual warns. Blocking (`_check_content`, run only on
+a table of clean numbers): `load < 0` (user's rule; angle stays free, the bench
+sweeps -12..18), a row repeated value for value, `<gauge>_max < <gauge>_min`, a
+strain column with one value throughout, plus a header typed twice and an
+empty row between data rows. Warning (`_collect_advisories`): an angle x load
+combination with no row, and strain beyond `OUTLIER_MADS = 6` robust sigmas of
+its own column — scaled by the column's MAD rather than a fixed microstrain
+figure, and a warning because strain legitimately swings with load. Both
+layouts get all of it, so the desktop Import does too, with no UI change.
+
+Four details that are easy to undo by accident. **`read_csv(skip_blank_lines=
+False)`**: pandas dropped blank lines silently, which shifted every later row
+number in a report; they now arrive as all-NaN rows, trailing ones trimmed and
+interior ones reported once (`empty_row`) and passed to `_validate_cells` as
+`skip` so one empty row is not twelve errors — and excluded from
+`_drop_partial_gauges`, which otherwise "dropped" every gauge and blamed the
+count. **A header typed twice** reaches the importer as `SG1` and `SG1.1`
+(pandas renames it), so `_repeated_headers` looks for the mangled form, only
+for columns the importer reads, and in the sg layout runs *before* the
+missing-column report it usually explains. **`ImportIssue.check`** is a stable
+code per rule and is public; renaming one is an API change. **Same (angle,
+load) with different strain is still an info**, not a duplicate: a setting
+measured twice is legitimate, and only a value-for-value repeat blocks.
+
+**Accepted costs.** A matrix generated with `load_min < 0` can no longer be
+re-imported (`Envelope.validate` does not forbid a negative load; aligning the
+two was out of scope). A semicolon-separated CSV — what Excel writes under an
+Indonesian locale — is diagnosed (`separator`), not read. Three fixtures in
+`tests/test_matrix_import.py` held constant SG columns or exact repeats and
+were given varying data; the checks were not loosened. **Not verified:** the
+real 66-row bench export is not in the repository, so the new rules were run
+against the fixture shaped like it (`tests/library/test_measured_layout.py`),
+not the file. Targeted files only (280 passed); the full suite and the Studio
+tests were not run.
+
 ## What AutoFork Is
 
 **Analysis and recommendation** for a front-fork durability test bench. The

@@ -27,6 +27,7 @@ __all__ = [
     "EnvelopeError",
     "EpochUpdate",
     "HyperparamError",
+    "ImportIssue",
     "Matrix",
     "MatrixError",
     "MissingExtraError",
@@ -37,6 +38,7 @@ __all__ = [
     "SyntheticDataWarning",
     "TargetError",
     "TrainResult",
+    "ValidationReport",
     "__version__",
     "finetune",
     "generate_matrix",
@@ -46,6 +48,7 @@ __all__ = [
     "save_model",
     "train",
     "tune",
+    "validate_matrix",
 ]
 
 

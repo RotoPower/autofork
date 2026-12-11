@@ -15,6 +15,12 @@ with `load_angle` / `target_load` standing in for `angle` / `load`. In such a
 file a gauge column that some rows lack is dropped, with a warning naming it,
 so a model only ever trains on gauges every row has. A file with all of
 SG1..SG10 is read exactly as under "sg", empty cells an error included.
+
+Validation runs in three passes, each needing the one before: structure (the
+file reads, the columns are there, none twice), cells (every one a finite
+number, no empty row), then content (`_check_content`: rules a table of clean
+numbers can still break). What is certainly wrong blocks; what is only unusual
+(`_collect_advisories`) warns. Every issue carries a stable `check` code.
 """
 from __future__ import annotations
 
@@ -59,14 +65,43 @@ CLUSTER_REL_TOL = 0.005
 # level): any positive value yields that one-point axis, and the engineer can
 # correct it in the preview.
 SINGLE_LEVEL_INC = 1.0
+# A strain value further than this many robust standard deviations from its
+# column's median is flagged. The scale is the column's own MAD, so the
+# threshold follows each gauge's spread instead of being a fixed microstrain
+# figure; a warning only, because strain legitimately swings with load.
+OUTLIER_MADS = 6.0
+# MAD -> standard deviation for normally distributed data.
+MAD_TO_SIGMA = 1.4826
+# How many example rows or grid points one advisory names before it stops.
+EXAMPLES = 3
+# pandas renames a repeated header "SG1" to "SG1.1" before anyone sees it.
+MANGLED_HEADER = re.compile(r"^(.*)\.(\d+)$")
+# "1,5": a number written with a decimal comma, which reads as text.
+DECIMAL_COMMA = re.compile(r"^[+-]?\d+,\d+$")
 
 
 @dataclass
 class ImportIssue:
+    """One finding about a file or table.
+
+    Attributes:
+        kind: ``"error"`` (the data is refused), ``"warning"`` (loaded, worth
+            a look) or ``"info"``.
+        message: The finding in words, naming the row and column it concerns.
+        row: Spreadsheet row, counting the header as row 1; ``None`` when the
+            finding is about a column or the whole file.
+        column: The column concerned, or ``None``.
+        check: A stable name for the rule that fired, such as
+            ``"negative_load"`` or ``"outlier"``.
+    """
+
     kind: str  # "error" | "warning" | "info"
     message: str
     row: int | None = None  # spreadsheet row (header = 1)
     column: str | None = None
+    # A stable name for the rule that fired ("negative_load", "outlier", ...),
+    # so a caller can filter findings without matching on message text.
+    check: str = ""
 
 
 @dataclass
@@ -99,7 +134,22 @@ def _read_frame(path: Path, issues: list[ImportIssue]) -> pd.DataFrame | None:
     suffix = path.suffix.lower()
     try:
         if suffix == ".csv":
-            return pd.read_csv(path)
+            # Blank lines are kept (and judged in parse_frame): skipping them
+            # here would shift every later row number in a report.
+            frame = pd.read_csv(path, skip_blank_lines=False)
+            if frame.shape[1] == 1:
+                header = str(frame.columns[0])
+                for sep, label in ((";", "';'"), ("\t", "tabs")):
+                    if sep in header:
+                        issues.append(ImportIssue(
+                            "error",
+                            f"this file separates its columns with {label}, "
+                            "not commas — save it as a comma-separated CSV "
+                            "with a point as the decimal separator, or as "
+                            ".xlsx",
+                            check="separator"))
+                        return None
+            return frame
         if suffix == ".xlsx":
             with pd.ExcelFile(path) as workbook:
                 names = workbook.sheet_names
@@ -108,13 +158,45 @@ def _read_frame(path: Path, issues: list[ImportIssue]) -> pd.DataFrame | None:
                 issues.append(ImportIssue(
                     "info",
                     f"workbook has {len(names)} sheets — imported the first "
-                    f"('{names[0]}')"))
+                    f"('{names[0]}')", check="first_sheet"))
             return frame
         issues.append(ImportIssue(
-            "error", f"unsupported file type '{suffix}' — use .csv or .xlsx"))
+            "error", f"unsupported file type '{suffix}' — use .csv or .xlsx",
+            check="file_type"))
+    except pd.errors.EmptyDataError:
+        issues.append(ImportIssue(
+            "error", "file is empty — it has no header row and no data",
+            check="empty_file"))
     except Exception as exc:  # noqa: BLE001 - any parse failure is one report
-        issues.append(ImportIssue("error", f"file cannot be read: {exc}"))
+        issues.append(ImportIssue(
+            "error", f"file cannot be read: {exc}", check="unreadable"))
     return None
+
+
+def _repeated_headers(
+    raw: pd.DataFrame, used: set[str], issues: list[ImportIssue]
+) -> bool:
+    """Report a used header that appears twice, spelled identically.
+
+    pandas has already renamed the second "SG1" to "SG1.1" by the time a file
+    is a DataFrame, so the case-insensitive check never sees the pair and the
+    first copy would be read silently. True when one was found.
+    """
+    labels = {str(col) for col in raw.columns}
+    hit = False
+    for col in raw.columns:
+        mangled = MANGLED_HEADER.match(str(col))
+        if not mangled or mangled.group(1) not in labels:
+            continue
+        base = mangled.group(1)
+        if base.strip().lower() in used:
+            issues.append(ImportIssue(
+                "error",
+                f"duplicate column '{base.strip()}' — it appears more than "
+                "once, and only one may hold the values",
+                column=base.strip(), check="duplicate_column"))
+            hit = True
+    return hit
 
 
 def _match_columns(
@@ -132,7 +214,8 @@ def _match_columns(
                 issues.append(ImportIssue(
                     "error",
                     f"duplicate column '{key}' — found "
-                    f"'{found[key]}' and '{col}'"))
+                    f"'{found[key]}' and '{col}'",
+                    check="duplicate_column"))
                 duplicated = True
             else:
                 found[key] = col
@@ -141,14 +224,19 @@ def _match_columns(
     if extras:
         issues.append(ImportIssue(
             "info",
-            f"{len(extras)} extra column(s) ignored: {', '.join(extras)}"))
+            f"{len(extras)} extra column(s) ignored: {', '.join(extras)}",
+            check="extra_columns"))
+    # Before the missing-column report: a header typed twice usually explains
+    # the one that is missing.
+    if _repeated_headers(raw, wanted, issues):
+        duplicated = True
     missing = [c for c in REQUIRED_COLUMNS if c.lower() not in found]
     if missing:
         headers = ", ".join(str(c).strip() for c in raw.columns)
         issues.append(ImportIssue(
             "error",
             f"missing required column(s): {', '.join(missing)} — "
-            f"found headers: {headers}"))
+            f"found headers: {headers}", check="missing_column"))
         probe = _match_auto(raw, [])
         if probe is not None:
             issues.append(ImportIssue(
@@ -156,7 +244,7 @@ def _match_columns(
                 f"this file carries {len(probe[1])} gauge column(s) "
                 f"({probe[1][0][0]} … {probe[1][-1][0]}) instead of SG1..SG10 "
                 "— that layout is supported by the Python library only for "
-                "now (autofork.load_matrix)"))
+                "now (autofork.load_matrix)", check="layout"))
         return None
     return None if duplicated else found
 
@@ -178,7 +266,8 @@ def _match_auto(
             issues.append(ImportIssue(
                 "error",
                 f"duplicate column '{key}' — found "
-                f"'{by_key[key]}' and '{col}'"))
+                f"'{by_key[key]}' and '{col}'",
+                check="duplicate_column"))
             clean = False
         else:
             by_key[key] = col
@@ -208,21 +297,25 @@ def _match_auto(
         issues.append(ImportIssue(
             "error",
             f"missing required column(s): {', '.join(wanted)} — "
-            f"found headers: {headers}"))
+            f"found headers: {headers}", check="missing_column"))
         clean = False
     if len(features) < MIN_FEATURES:
         issues.append(ImportIssue(
             "error",
             f"found {len(features)} strain column(s), need at least "
             f"{MIN_FEATURES} — expected SG1..SG10 or one column per gauge "
-            f"reading such as la1_max, la1_min — found headers: {headers}"))
+            f"reading such as la1_max, la1_min — found headers: {headers}",
+            check="too_few_gauges"))
+        clean = False
+    if _repeated_headers(raw, claimed, issues):
         clean = False
     extras = [str(label).strip() for key, label in by_key.items()
               if key not in claimed]
     if extras:
         issues.append(ImportIssue(
             "info",
-            f"{len(extras)} extra column(s) ignored: {', '.join(extras)}"))
+            f"{len(extras)} extra column(s) ignored: {', '.join(extras)}",
+            check="extra_columns"))
     return (found, features) if clean else None
 
 
@@ -247,7 +340,7 @@ def _drop_partial_gauges(
                 f"gauge column {name} dropped — {absent} of {len(raw)} row(s) "
                 "have no value for it, and a model uses only the gauges every "
                 "row has",
-                column=name))
+                column=name, check="gauge_dropped"))
         else:
             kept.append((name, label))
     return kept
@@ -267,21 +360,100 @@ def _validate_cells(
     labels: dict[str, str],
     data: dict[str, np.ndarray],
     issues: list[ImportIssue],
+    skip: np.ndarray | None = None,
 ) -> bool:
-    """Report every non-finite cell with its spreadsheet row. True if clean."""
+    """Report every non-finite cell with its spreadsheet row. True if clean.
+
+    Rows marked in `skip` (wholly empty, already reported once) are passed over.
+    """
     clean = True
     for name, values in data.items():
-        bad = np.flatnonzero(~np.isfinite(values))
-        for idx in bad:
+        wrong = ~np.isfinite(values)
+        if skip is not None:
+            wrong &= ~skip
+        for idx in np.flatnonzero(wrong):
             clean = False
-            row = int(idx) + HEADER_ROWS + 1
-            got = _describe_cell(raw[labels[name]].iloc[int(idx)])
+            row = _sheet_row(idx)
+            cell = raw[labels[name]].iloc[int(idx)]
+            got = _describe_cell(cell)
+            hint = ""
+            if isinstance(cell, str) and DECIMAL_COMMA.match(cell.strip()):
+                hint = " — write the decimal separator as a point, not a comma"
             issues.append(ImportIssue(
                 "error",
                 f"row {row}, column {name}: must be a finite number "
-                f"(got {got})",
-                row=row, column=name))
+                f"(got {got}){hint}",
+                row=row, column=name, check="not_a_number"))
     return clean
+
+
+def _sheet_row(position) -> int:
+    """Spreadsheet row of a 0-based data position (the header is row 1)."""
+    return int(position) + HEADER_ROWS + 1
+
+
+def _check_content(df: pd.DataFrame, issues: list[ImportIssue]) -> bool:
+    """Rules a table of clean numbers can still break. True if it breaks none.
+
+    Each is certainly wrong rather than merely unusual, so each blocks: a
+    negative load, a row repeated value for value, a cycle maximum below its
+    own minimum, a gauge that never changes.
+    """
+    before = len(issues)
+    features = [c for c in df.columns if c not in ("index", "angle", "load")]
+
+    load = df["load"].to_numpy(dtype=float)
+    for idx in np.flatnonzero(load < 0):
+        row = _sheet_row(idx)
+        issues.append(ImportIssue(
+            "error",
+            f"row {row}, column load: load cannot be negative "
+            f"(got {load[idx]:g})",
+            row=row, column="load", check="negative_load"))
+
+    values = df[["angle", "load", *features]].to_numpy(dtype=float)
+    first_seen: dict[bytes, int] = {}
+    for idx, record in enumerate(values):
+        key = (record + 0.0).tobytes()  # + 0.0 folds -0.0 into 0.0
+        if key in first_seen:
+            row = _sheet_row(idx)
+            issues.append(ImportIssue(
+                "error",
+                f"row {row} repeats row {_sheet_row(first_seen[key])} — every "
+                "value is the same; delete one of them",
+                row=row, check="duplicate_row"))
+        else:
+            first_seen[key] = idx
+
+    by_key = {name.lower(): name for name in features}
+    for key, high in by_key.items():
+        if not key.endswith("_max"):
+            continue
+        low = by_key.get(key[: -len("_max")] + "_min")
+        if low is None:
+            continue
+        top = df[high].to_numpy(dtype=float)
+        bottom = df[low].to_numpy(dtype=float)
+        for idx in np.flatnonzero(top < bottom):
+            row = _sheet_row(idx)
+            issues.append(ImportIssue(
+                "error",
+                f"row {row}: {high} ({top[idx]:g}) is below {low} "
+                f"({bottom[idx]:g}) — a cycle maximum cannot be less than its "
+                "minimum",
+                row=row, column=high, check="max_below_min"))
+
+    if len(df) > 1:
+        for name in features:
+            column = df[name].to_numpy(dtype=float)
+            if np.ptp(column) == 0:
+                issues.append(ImportIssue(
+                    "error",
+                    f"column {name} holds the same value ({column[0]:g}) in "
+                    "every row — a gauge that never changes tells a model "
+                    "nothing; check the channel, or remove the column",
+                    column=name, check="constant_column"))
+    return len(issues) == before
 
 
 def _cluster_centres(values: np.ndarray) -> list[float]:
@@ -331,22 +503,27 @@ def _collect_advisories(
 ) -> None:
     """Non-blocking warnings and infos about a successfully parsed matrix."""
     n = len(df)
+    jitter = False
     if n < MIN_TRAIN_ROWS:
         issues.append(ImportIssue(
             "warning",
-            f"only {n} rows — training needs at least {MIN_TRAIN_ROWS}"))
+            f"only {n} rows — training needs at least {MIN_TRAIN_ROWS}",
+            check="too_few_rows"))
     elif n < LOW_ROW_ADVISORY:
-        issues.append(ImportIssue("warning", f"{n} rows is few for training"))
+        issues.append(ImportIssue(
+            "warning", f"{n} rows is few for training", check="few_rows"))
     if n_angle_levels < MIN_GROUPED_LEVELS:
         issues.append(ImportIssue(
             "warning",
             f"only {n_angle_levels} distinct angle levels — evaluation falls "
-            "back to a random row split"))
+            "back to a random row split", check="few_angle_levels"))
     elif n_angle_levels > n / 2:
+        jitter = True
         issues.append(ImportIssue(
             "warning",
             f"{n_angle_levels} distinct angle values in {n} rows look like "
-            "jitter — grouped evaluation degenerates toward a random split"))
+            "jitter — grouped evaluation degenerates toward a random split",
+            check="angle_jitter"))
     for axis in ("angle", "load"):
         spacings = np.diff(_cluster_centres(df[axis].to_numpy(dtype=float)))
         if len(spacings) >= 2 and (
@@ -355,11 +532,64 @@ def _collect_advisories(
             issues.append(ImportIssue(
                 "warning",
                 f"{axis} level spacing is not uniform — the increment is a "
-                "guess, correct it if needed"))
+                "guess, correct it if needed", check="uneven_spacing"))
     duplicates = n - len(df.drop_duplicates(subset=["angle", "load"]))
     if duplicates:
         issues.append(ImportIssue(
-            "info", f"{duplicates} duplicate (angle, load) row(s) kept"))
+            "info", f"{duplicates} duplicate (angle, load) row(s) kept",
+            check="repeated_setting"))
+    if not jitter:
+        _advise_incomplete_grid(df, issues)
+    _advise_outliers(df, issues)
+
+
+def _nearest(values: np.ndarray, centres: list[float]) -> np.ndarray:
+    """Index of the closest centre for each value."""
+    grid = np.asarray(centres, dtype=float)
+    return np.abs(values[:, None] - grid[None, :]).argmin(axis=1)
+
+
+def _advise_incomplete_grid(df: pd.DataFrame, issues: list[ImportIssue]) -> None:
+    """Warn when some angle x load combination of the levels present has no row."""
+    angle = df["angle"].to_numpy(dtype=float)
+    load = df["load"].to_numpy(dtype=float)
+    angles, loads = _cluster_centres(angle), _cluster_centres(load)
+    if len(angles) < 2 or len(loads) < 2:
+        return
+    filled = np.zeros((len(angles), len(loads)), dtype=bool)
+    filled[_nearest(angle, angles), _nearest(load, loads)] = True
+    holes = np.argwhere(~filled)
+    if len(holes) == 0:
+        return
+    shown = "; ".join(
+        f"angle {angles[a]:g}, load {loads[b]:g}" for a, b in holes[:EXAMPLES])
+    more = f"; and {len(holes) - EXAMPLES} more" if len(holes) > EXAMPLES else ""
+    issues.append(ImportIssue(
+        "warning",
+        f"{len(holes)} of {filled.size} angle × load combinations have no row "
+        f"({shown}{more}) — the sweep is incomplete there",
+        check="incomplete_grid"))
+
+
+def _advise_outliers(df: pd.DataFrame, issues: list[ImportIssue]) -> None:
+    """Warn about strain values far outside their own column's spread."""
+    for name in (c for c in df.columns if c not in ("index", "angle", "load")):
+        column = df[name].to_numpy(dtype=float)
+        centre = float(np.median(column))
+        mad = float(np.median(np.abs(column - centre)))
+        if mad == 0:
+            continue
+        far = np.flatnonzero(
+            np.abs(column - centre) > OUTLIER_MADS * MAD_TO_SIGMA * mad)
+        if len(far) == 0:
+            continue
+        rows = ", ".join(str(_sheet_row(i)) for i in far[:EXAMPLES])
+        more = f" and {len(far) - EXAMPLES} more" if len(far) > EXAMPLES else ""
+        issues.append(ImportIssue(
+            "warning",
+            f"column {name}: {len(far)} value(s) lie far from the rest of the "
+            f"column (row {rows}{more}) — check them against the bench record",
+            row=_sheet_row(far[0]), column=name, check="outlier"))
 
 
 def load_matrix_file(path: Path, layout: str = "sg") -> ImportResult:
@@ -394,6 +624,12 @@ def parse_frame(
         raise ValueError(f"unknown layout {layout!r} — use one of {LAYOUTS}")
     issues = [] if issues is None else issues
     blocked = ImportResult(None, None, issues, filename=filename)
+    # A wholly empty row is no measurement. Trailing ones (a stray newline, a
+    # cleared spreadsheet row) are dropped; one in the middle is reported once,
+    # by row, instead of as an empty cell in every column.
+    empty = raw.isna().all(axis=1).to_numpy(dtype=bool)
+    raw = raw.iloc[: int(np.flatnonzero(~empty).max()) + 1 if (~empty).any() else 0]
+    empty = empty[: len(raw)]
     if layout == "sg":
         found = _match_columns(raw, issues)
         if found is None:
@@ -407,28 +643,37 @@ def parse_frame(
         # A complete SG1..SG10 file keeps its old contract: an empty cell there
         # is an error, as it is under layout="sg".
         if len(raw) and [name for name, _ in features] != SG_COLUMNS:
-            features = _drop_partial_gauges(raw, features, issues)
+            features = _drop_partial_gauges(raw[~empty], features, issues)
             if len(features) < MIN_FEATURES:
                 issues.append(ImportIssue(
                     "error",
                     f"only {len(features)} gauge column(s) have a value in "
-                    f"every row — a model needs at least {MIN_FEATURES}"))
+                    f"every row — a model needs at least {MIN_FEATURES}",
+                    check="too_few_gauges"))
                 return blocked
         labels = {**settings, **dict(features)}
     if len(raw) == 0:
-        issues.append(ImportIssue("error", "file has no data rows"))
+        issues.append(ImportIssue(
+            "error", "file has no data rows", check="no_rows"))
         return blocked
+    for idx in np.flatnonzero(empty):
+        row = _sheet_row(idx)
+        issues.append(ImportIssue(
+            "error", f"row {row} is empty — delete it or fill it in",
+            row=row, check="empty_row"))
 
     data: dict[str, np.ndarray] = {}
     for name, label in labels.items():
         data[name] = pd.to_numeric(
             raw[label], errors="coerce").to_numpy(dtype=float)
-    if not _validate_cells(raw, labels, data, issues):
+    if not _validate_cells(raw, labels, data, issues, skip=empty) or empty.any():
         return blocked
 
     names = [n for n in labels if n not in ("angle", "load")]
     df = pd.DataFrame({"index": np.arange(len(raw)), **data},
                       columns=["index", "angle", "load", *names])
+    if not _check_content(df, issues):
+        return blocked
     n_angle = len(np.unique(df["angle"].to_numpy()))
     n_load = len(np.unique(df["load"].to_numpy()))
     _collect_advisories(df, n_angle, issues)
