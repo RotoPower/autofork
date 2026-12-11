@@ -25,6 +25,10 @@ internals of the library and the desktop app and may change in any release.
 
 ## Unreleased
 
+## 0.2.1
+
+A documentation and packaging release. No behaviour changes.
+
 ### Changed
 
 - **Docs.** The README and the package description now present AutoFork as a
