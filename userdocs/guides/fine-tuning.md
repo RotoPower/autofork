@@ -81,6 +81,16 @@ Every model records a hash of its training data. A `base_matrix` you pass in
 is checked against it, and the wrong matrix is refused with an error rather
 than silently used.
 
+## The new data must have the model's columns
+
+`new_matrix` must carry every strain column the model reads
+(`model.meta.features`). Extra columns are not used. New data with fewer gauges
+is refused with a `MatrixError`: a fine-tuned model is kept only if it beats
+the base model on the new data, and the base model cannot be scored without
+its columns. To get a model on the gauges both sets share, train a new one on
+the two sets concatenated — see
+[Sets with different gauge counts](bench-data.md#sets-with-different-gauge-counts).
+
 ## How much new data
 
 At least 10 rows. Aim for at least 4 distinct angle levels: with fewer, whole

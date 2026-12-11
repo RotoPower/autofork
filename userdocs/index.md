@@ -1,12 +1,12 @@
 # Getting started
 
 AutoFork is a Python library for a front-fork durability test bench. You give
-it bench data — an angle, a load, and the ten strain-gauge readings they
+it bench data — an angle, a load, and the strain-gauge readings they
 produced — and it trains a model of the opposite direction: from a strain
 vector you want to reach, to the angle and load that should produce it.
 
 ```text
-ten strain readings (SG1..SG10)  ──►  model  ──►  angle, load
+strain readings (SG1..SG10, or la1_max, la1_min, …)  ──►  model  ──►  angle, load
 ```
 
 Install it from [PyPI](https://pypi.org/project/autofork/) and call it from
@@ -59,7 +59,7 @@ The library assumes these units everywhere and never converts:
 
 | Quantity | Unit |
 |---|---|
-| Strain, SG1..SG10 | microstrain |
+| Strain, every gauge column | microstrain |
 | Load | kN |
 | Angle | degrees |
 

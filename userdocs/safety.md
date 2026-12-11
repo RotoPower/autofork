@@ -34,11 +34,13 @@ A model is only as good as the agreement between the data it was trained on
 and the data it is later asked about. The library cannot check any of the
 following. They are yours to guarantee.
 
-### SG1 .. SG10 must keep the same physical gauge positions
+### Strain columns must keep the same physical gauge positions
 
-`SG1` must be the same gauge, at the same place on the fork, in the training
-file, in every fine-tuning file, and in every target you request a
-recommendation for. The same holds for `SG2` through `SG10`.
+`SG1` (or `la1_max`) must be the same gauge, at the same place on the fork, in
+the training file, in every fine-tuning file, in every set you concatenate,
+and in every target you request a recommendation for. The same holds for every
+other strain column. Passing the target as a `{column: value}` mapping removes
+the risk of a wrong *order*; it cannot detect a gauge that moved.
 
 A swapped, renumbered or re-bonded gauge produces a model that runs without
 error and gives wrong answers. Nothing in the numbers reveals it.
@@ -47,7 +49,7 @@ error and gives wrong answers. Nothing in the numbers reveals it.
 
 | Quantity | Unit |
 |---|---|
-| Strain, SG1 .. SG10 | microstrain |
+| Strain, every gauge column | microstrain |
 | Load | kN |
 | Angle | degrees |
 
