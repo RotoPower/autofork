@@ -20,6 +20,8 @@ from dataclasses import dataclass
 
 from typing import TYPE_CHECKING
 
+import numpy as np
+
 from autofork.core.errors import missing_extra
 from autofork.core.hyperparams import (
     HYBRID_TIER,
@@ -214,7 +216,14 @@ def space_to_dict(specs: tuple[HyperparamSpec, ...]) -> dict:
     return described
 
 
-def budget_applies(tier: str, n_train: int) -> bool:
+def _count(tier, config, n_train, n_features) -> int:
+    """`n_params`, at the caller's feature width when it has one."""
+    if n_features is None:
+        return n_params(tier, config, n_train=n_train)
+    return n_params(tier, config, n_train=n_train, n_features=n_features)
+
+
+def budget_applies(tier: str, n_train: int, n_features: int | None = None) -> bool:
     """True when the tier's *default* configuration fits the parameter ceiling.
 
     When it does not, the filter is disabled rather than rejecting the entire
@@ -228,7 +237,7 @@ def budget_applies(tier: str, n_train: int) -> bool:
     then fail all but a corner of the space, the app's own 9,090-parameter
     default among them. A tier is filtered only once its ordinary setting fits.
     """
-    return n_params(tier, {}) <= PARAMS_PER_ROW * n_train
+    return _count(tier, {}, None, n_features) <= PARAMS_PER_ROW * n_train
 
 
 def ladder(
@@ -371,6 +380,7 @@ def enumerate_space(
     fixed: dict | None = None,
     tier: str | None = None,
     n_train: int | None = None,
+    n_features: int | None = None,
 ) -> tuple[dict, ...] | None:
     """Every distinct configuration, when the space is finite and small enough.
 
@@ -401,7 +411,8 @@ def enumerate_space(
     fixed = fixed or {}
     ceiling = (
         PARAMS_PER_ROW * n_train
-        if tier is not None and n_train and budget_applies(tier, n_train)
+        if tier is not None and n_train
+        and budget_applies(tier, n_train, n_features)
         else None
     )
     cells: list[dict] = []
@@ -425,7 +436,10 @@ def enumerate_space(
             # Two draws differing only in a value neither model reads.
             continue
         seen.add(key)
-        if ceiling is not None and n_params(tier, config, n_train=n_train) > ceiling:
+        if (
+            ceiling is not None
+            and _count(tier, config, n_train, n_features) > ceiling
+        ):
             continue
         cells.append(config)
         if len(cells) > n_configs:
@@ -535,6 +549,8 @@ def quick_tune(
 
     optuna = _optuna()
     study = make_study(seed)
+    # The parameter ceiling is priced at the width of the matrix being searched.
+    n_features = int(np.asarray(X).shape[1])
     # A caller-supplied space is already narrowed and validated by `narrow`;
     # None means the tier's default. Either way these are plain HyperparamSpec
     # objects, which is why suggest_config below needs no change at all.
@@ -544,14 +560,15 @@ def quick_tune(
     # search (see budget_applies).
     ceiling = (
         PARAMS_PER_ROW * n_train
-        if n_train is not None and budget_applies(tier, n_train)
+        if n_train is not None and budget_applies(tier, n_train, n_features)
         else None
     )
     # A finite all-choice space small enough to run whole: every cell runs once
     # and nothing is sampled. `cells` is already ceiling-filtered, so its length
     # is the count the search honours — and the count reported back.
     cells = enumerate_space(
-        specs, n_configs, fixed=fixed, tier=tier, n_train=n_train
+        specs, n_configs, fixed=fixed, tier=tier, n_train=n_train,
+        n_features=n_features,
     )
     if cells is not None:
         n_configs = len(cells)
@@ -584,7 +601,7 @@ def quick_tune(
                 config = suggest_config(specs, ask, fixed)
                 if (
                     ceiling is not None
-                    and n_params(tier, config, n_train=n_train) > ceiling
+                    and _count(tier, config, n_train, n_features) > ceiling
                 ):
                     # Tell TPE to avoid this region, and spend no rung on it.
                     study.tell(ask, state=optuna.trial.TrialState.FAIL)

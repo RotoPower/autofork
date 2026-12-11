@@ -352,4 +352,4 @@ def test_pretrain_on_synthetic_then_finetune_on_a_measured_file(tmp_path, new_fi
     assert tuned.meta.parent_model_id == pretrained.meta.model_id
     assert tuned.meta.lineage["new_data_source"] == "measured"
     rec = autofork.recommend(tuned, TARGET, measured.envelope)
-    assert rec.angle in measured.envelope.axis_values("angle")
+    assert rec.angle == float(int(rec.angle)) and abs(rec.angle - rec.raw_angle) <= 0.5

@@ -110,20 +110,24 @@ class _Net(nn.Module):
     unconstrained view.
     """
 
-    def __init__(self, **arch) -> None:
+    def __init__(self, n_features: int = N_FEATURES, **arch) -> None:
         super().__init__()
         from autofork.core.hyperparams import merge_defaults
 
         cfg = merge_defaults(HYBRID_TIER, arch)
         act = _ACTIVATIONS[cfg["activation"]]
+        # The input width is the matrix's strain-column count: ten for a
+        # generated matrix, whatever the bench exported for a measured one.
+        self.n_features = int(n_features)
 
-        # --- conv branch: Conv1d over 10 positions -------------------------
+        # --- conv branch: Conv1d over the feature positions ----------------
         # Channels widen with depth (8 → 16 → capped at 32), the conventional
         # CNN shape and what the fixed architecture did before it was searchable.
         # `padding="same"` keeps the length at 10 whatever the kernel, so no
         # (kernel, depth) pair can produce a zero-length tensor and crash a trial.
         layers: list[nn.Module] = []
         channels_in, channels = 1, int(cfg["conv_channels"])
+        length = self.n_features
         for _ in range(int(cfg["n_conv_layers"])):
             layers.append(nn.Conv1d(
                 channels_in, channels,
@@ -135,8 +139,13 @@ class _Net(nn.Module):
             if cfg["conv_batchnorm"]:
                 layers.append(nn.BatchNorm1d(channels))
             layers.append(act())
-            if cfg["pooling"] != "none":
+            if cfg["pooling"] != "none" and length >= 2:
+                # A pool over a length-1 signal has nothing to halve and raises.
+                # Ten positions survive three pools (10, 5, 2, 1); a narrower
+                # measured matrix would not, so the pool is skipped once the
+                # signal is down to one position.
                 layers.append(_POOLS[cfg["pooling"]](kernel_size=2))
+                length //= 2
             if cfg["conv_dropout"] > 0:
                 # Dropout1d is channel-wise. Dropping individual timesteps on a
                 # length-10 signal is close to deleting gauges.
@@ -150,7 +159,7 @@ class _Net(nn.Module):
         # wrong, so measure it (reference document, line 70).
         with torch.no_grad():
             self.eval()
-            cnn_out = self.cnn(torch.zeros(1, 1, N_FEATURES)).shape[1]
+            cnn_out = self.cnn(torch.zeros(1, 1, self.n_features)).shape[1]
             self.train()
 
         # --- dense branch --------------------------------------------------
@@ -159,7 +168,7 @@ class _Net(nn.Module):
         # bound — without needing a spec per layer, which a static schema cannot
         # express.
         dense: list[nn.Module] = []
-        width_in, width = N_FEATURES, int(cfg["mlp_units"])
+        width_in, width = self.n_features, int(cfg["mlp_units"])
         for _ in range(int(cfg["mlp_n_layers"])):
             dense.append(nn.Linear(width_in, width))
             if cfg["mlp_batchnorm"]:
@@ -201,7 +210,7 @@ class _Net(nn.Module):
         self.head = nn.Sequential(*head)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        signal = x.view(-1, 1, N_FEATURES)
+        signal = x.view(-1, 1, self.n_features)
         branches = [self.cnn_proj(self.cnn(signal)), self.mlp_proj(self.mlp(x))]
         return self.head(torch.cat(branches, dim=1))
 
@@ -287,7 +296,7 @@ class HybridMLPCNN:
         Xz = torch.tensor(self._xz(X), dtype=torch.float32)
         yz = torch.tensor(self._yz(y), dtype=torch.float32)
 
-        self._net = _Net(**arch_of(self.hp))
+        self._net = _Net(n_features=X.shape[1], **arch_of(self.hp))
         self._run_epochs(Xz, yz, on_epoch)
 
     def finetune(
@@ -429,7 +438,14 @@ class HybridMLPCNN:
     def predict(self, X) -> np.ndarray:
         if self._net is None:
             raise RuntimeError("model is not fitted")
-        X = np.asarray(X, dtype=float)
+        X = np.atleast_2d(np.asarray(X, dtype=float))
+        if X.shape[1] != self._net.n_features:
+            # view() would otherwise refold a wrong-width batch into a different
+            # number of rows whenever the sizes happen to divide.
+            raise ValueError(
+                f"model expects {self._net.n_features} strain values per row, "
+                f"got {X.shape[1]}"
+            )
         self._net.eval()
         with torch.no_grad():
             z = self._net(torch.tensor(self._xz(X), dtype=torch.float32)).numpy()
@@ -443,6 +459,7 @@ class HybridMLPCNN:
             "tier": self.tier,
             "seed": self.seed,
             "hyperparams": self.hp,
+            "n_features": self._net.n_features,
             "x_mean": self._x_mean.tolist(), "x_std": self._x_std.tolist(),
             "y_mean": self._y_mean.tolist(), "y_std": self._y_std.tolist(),
         }, indent=2), encoding="utf-8")
@@ -464,7 +481,12 @@ class HybridMLPCNN:
         m = cls(seed=cfg["seed"], **cfg["hyperparams"])
         m._x_mean = np.array(cfg["x_mean"]); m._x_std = np.array(cfg["x_std"])
         m._y_mean = np.array(cfg["y_mean"]); m._y_std = np.array(cfg["y_std"])
-        m._net = _Net(**arch_of(m.hp))
+        # Files written before the width was recorded hold ten-wide buffers,
+        # so the length of x_mean is the width either way.
+        m._net = _Net(
+            n_features=int(cfg.get("n_features", len(cfg["x_mean"]))),
+            **arch_of(m.hp),
+        )
         # weights_only: a state_dict is tensors and nothing else, so refuse
         # to unpickle anything more from a file that may have come from outside.
         m._net.load_state_dict(

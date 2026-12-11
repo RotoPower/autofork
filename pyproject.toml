@@ -1,6 +1,6 @@
 [project]
 name = "autofork"
-version = "0.2.1"
+version = "0.3.0"
 description = "Train, fine-tune and query a model that maps ten strain-gauge readings to a front-fork bench setting. Optional desktop app."
 authors = [{ name = "RotoPower" }]
 keywords = ["strain-gauge", "durability-testing", "test-bench", "regression", "front-fork"]

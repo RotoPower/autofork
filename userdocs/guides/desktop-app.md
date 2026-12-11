@@ -58,7 +58,12 @@ The desktop app follows the same steps as the [Quickstart](../quickstart.md):
 | Enter the target strain, SG1..SG10 | the `target` list |
 | **Generate Matrix**, or **Import…** a CSV or XLSX | `generate_matrix`, `load_matrix` |
 | **Open Training Studio →**, then train there | `train`, `tune` |
-| **Predict** | `recommend` |
+| **Predict** | `recommend(..., snap=True)` |
+
+Two differences from the library. The desktop app reads only the `SG1` ..
+`SG10` layout; a bench export with other gauge columns is loaded with the
+library. And **Predict** snaps the answer to the envelope grid, where the
+library returns it rounded to a whole number unless asked to snap.
 
 The Training Studio is where the desktop app adds something the library leaves
 to you:

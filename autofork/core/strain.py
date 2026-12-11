@@ -62,6 +62,29 @@ def validate_target(target: list[float]) -> None:
             raise TargetError(gauge, f"{gauge} must be > 0")
 
 
+def validate_reading(values, names: list[str]) -> None:
+    """Check a measured strain vector against the columns a model was trained on.
+
+    The counterpart of `validate_target` for bench data: one finite number per
+    column, and nothing about its sign. A measured reading is a cycle's maximum
+    or minimum, and a minimum is routinely negative -- positivity is a property
+    of the synthetic generator's inputs, not of strain.
+    """
+    if values is None or len(values) != len(names):
+        got = "none" if values is None else str(len(values))
+        raise TargetError(
+            names[-1] if names else "target",
+            f"target must have exactly {len(names)} values "
+            f"({names[0]}..{names[-1]}), got {got}" if names
+            else "the model records no strain columns",
+        )
+    for name, value in zip(names, values):
+        if value is None or isinstance(value, bool) or not isinstance(value, numbers.Real):
+            raise TargetError(name, f"{name} must be a number")
+        if not math.isfinite(value):
+            raise TargetError(name, f"{name} must be a finite number")
+
+
 def generate_strain(
     angle: float, load: float, target: list[float], rng: np.random.Generator
 ) -> list[float]:

@@ -37,17 +37,19 @@ What to do about it:
 - Read `mae_load` as the error **at the swept load levels**.
 - If you will ask for loads between the levels you measured, expect about
   three times that error, or measure more load levels.
-- A recommendation snapped to the same load increments the data was collected
-  at is within the better-supported case.
+- A recommendation that lands on a load level the data was collected at is
+  within the better-supported case. `recommend` returns whole numbers by
+  default, so most recommendations fall between levels.
 
 This figure is recorded from one measurement on synthetic data. It is not
 recomputed for each model.
 
 ## The hybrid tier assumes physical gauge order
 
-The `hybrid-mlp-cnn` tier includes a 1-D convolution over the ten readings.
-A convolution treats neighbouring inputs as related: it assumes SG4 sits
-between SG3 and SG5 on the fork.
+The `hybrid-mlp-cnn` tier includes a 1-D convolution over the strain columns,
+in the order the matrix has them. A convolution treats neighbouring inputs as
+related: it assumes SG4 sits between SG3 and SG5 on the fork. In a bench
+export, `la1_max` and `la1_min` are neighbours too.
 
 If your gauges are numbered in an order that does not follow their physical
 position, that assumption is false. The model still trains and still produces

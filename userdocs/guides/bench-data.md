@@ -23,9 +23,61 @@ angle,load,SG1,SG2,SG3,SG4,SG5,SG6,SG7,SG8,SG9,SG10
 5,0,18.9,21.3,23.6,26.0,28.3,30.7,33.0,35.4,37.7,40.1
 ```
 
+## Bench exports: a max and a min per gauge
+
+A fatigue bench usually reports each gauge as the maximum and the minimum of
+the load cycle, and not every fork carries ten gauges. `load_matrix` reads
+that layout directly:
+
+| Column | Meaning |
+|---|---|
+| `load_angle` (or `angle`) | Fork angle the bench was set to, degrees |
+| `target_load` (or `load`) | Load the bench applied |
+| `la1_max`, `la1_min`, `la2_max`, … | One column per gauge reading, microstrain |
+
+```text
+load_angle,target_load,la1_max,la1_min,la2_max,la2_min,la3_max,la3_min
+18,50,57,-75,37,-86,34,-29
+18,60,56,-84,47,-69,37,-35
+15,50,69.2,-69.2,35.8,-84.2,44.8,-22
+```
+
+- A strain column is any column named letters, then a gauge number, then an
+  optional `_max` or `_min`: `la3_min`, `sg7`, `ch12_max`. Two is the minimum;
+  there is no maximum.
+- A file that has all of `SG1` .. `SG10` is read as those ten, as before.
+- Readings may be negative. A minimum usually is.
+- `matrix.features` lists the strain columns in the order the file had them.
+  A model trained on the matrix reads exactly those, in that order
+  (`model.meta.features`).
+
+### Sets with different gauge counts
+
+Gauge `la3` must be the same physical position in every set. When it is, sets
+with different gauge counts can train one model — on the gauges every row has:
+
+```python
+import pandas as pd
+import autofork
+
+both = pd.concat([pd.read_excel("six_gauges.xlsx"),
+                  pd.read_excel("eight_gauges.xlsx")], ignore_index=True)
+matrix = autofork.Matrix.from_dataframe(both, source="measured")
+print(matrix.features)   # la1_max .. la6_min
+print(matrix.warnings)   # one line per dropped column: la7_max, la7_min, ...
+```
+
+A strain column that is empty in some rows is dropped, with a warning that
+names it and counts the rows. Nothing is filled in. The same rule applies to a
+single file with blank cells, so read the warnings: a column dropped because
+of one blank cell is a typing slip, not a missing gauge. The exception is a
+file with all of `SG1` .. `SG10`, where an empty cell stays an error.
+
+The desktop app reads only the `SG1` .. `SG10` layout for now.
+
 ## What must be true
 
-Every cell in the twelve required columns must be a finite number. A file that
+Every cell in the required columns must be a finite number. A file that
 breaks this is refused with a `MatrixError`:
 
 ```python
@@ -64,7 +116,7 @@ or build your own `Envelope` from the settings the machine can really take.
 
 ## Gauge order is part of the data
 
-`SG1` .. `SG10` must mean the same ten physical gauge positions in every file
+Each strain column must mean the same physical gauge position in every file
 you ever use with a model — the training file, a fine-tuning file, and every
 target you ask a recommendation for. The library cannot detect a swapped
 column. See [Safety and data contract](../safety.md).

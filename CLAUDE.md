@@ -878,6 +878,73 @@ they measure text in whatever font the runner has. The PyInstaller bundle has
 not been rebuilt since `--all-extras`, the `model_hybrid` hidden import and the
 `LICENSE`/`NOTICE` datas were added. The desktop app was not launched by hand.
 
+A matrix carries its own strain columns (2026-12-11): the first real bench
+export arrived as `load_angle, target_load, la1_max, la1_min, … la6_min` — 66
+rows, 6 gauges, a cycle max and min each — and the library refused it three
+ways: names, a count of exactly ten, and positive-only targets. The library now
+reads it; **the desktop app deliberately does not yet** (user decision: library
+first). `core/matrix.feature_columns(df)` is "every column that is not
+`index/angle/load`", and everything that trained on or read `SG_COLUMNS` asks
+it instead. `SG_COLUMNS` survives as the generated matrix's layout only.
+
+**The layout switch lives in the importer.** `parse_frame` /
+`load_matrix_file` take `layout="sg"` (default — the app's worker and every
+older test, unchanged) or `layout="auto"` (what `api.py` passes). Under
+`"auto"`: `angle`/`load` accept the aliases `load_angle`/`target_load` (exact
+name wins); a file with all of SG1..SG10 is those ten; otherwise a strain
+column is `<letters><number>` with optional `_max`/`_min`, minimum two. The
+default being `"sg"` **is** the app's guard — its table and target form are
+ten-wide — and a bench file there fails with a line naming the library.
+
+**Shared gauges, never imputation** (user decision). Sets with different gauge
+counts share physical positions, so they may train one model on the columns
+every row has: under `"auto"` a strain column with empty cells is dropped with
+a warning naming it and counting the rows. Text in a cell is still an error.
+A complete SG1..SG10 file is exempt — an empty cell there stays an error, the
+0.2 contract a library test pins — while SG1..SG9 is now a nine-gauge layout,
+not a broken ten. There is no merge function: `pd.concat` then
+`Matrix.from_dataframe`.
+
+**The model's column list is `feature_range`'s keys.** `ModelMeta.features` is
+a property over them (JSON keeps dict order; no range means SG1..SG10), so no
+new stored field and `META_FORMAT` did not move. `recommend` takes a list or a
+`{column: value}` mapping; a synthetic SG model keeps `validate_target` (ten
+positive), anything measured goes through `validate_reading` (finite, any
+sign). `_hash_matrix` mixes column names in **only** for a non-SG layout, so
+every recorded SG hash still matches.
+
+**The library's `recommend` no longer snaps** (user decision, 2026-12-11,
+same day): `angle`/`load` are the regression rounded to the nearest whole
+number (`round_half_up`, never Python's banker's `round`), and an answer
+outside the envelope is returned as predicted with `in_envelope` False.
+`snap=True` restores the grid; core `recommend` defaults to `snap=True`, which
+is what keeps the desktop app unchanged. The reason is that `matrix.envelope`
+on imported data is the *sweep* spacing (3 deg, 10), not the machine's
+resolution, so snapping to it threw away precision the model has (MAE 1.75 deg
+rounded to multiples of 3). A deliberate break of a frozen signature's
+behaviour without a deprecation cycle, at the user's instruction.
+
+**Width follows `X`.** `_Net(n_features=…)` is recorded in `model_arch.json`
+(absent = `len(x_mean)`), pooling is skipped once the signal is one position
+long (ten survive three pools; four would not), `n_params(..., n_features=)`
+keys its cache on width, and `component_ceiling` is also bounded by the
+feature count. `MAX_COMPONENTS` stays 10.
+
+**`finetune` refuses new data missing a model column, for both tiers.** A PCR
+refit on the shared columns was built first and removed: acceptance compares
+against the base model on held-out new rows, and the base model cannot be
+scored without the columns it reads. The route to fewer gauges is a new model
+on the concatenated data.
+
+**Measured on the real file** (PCR defaults, seed 0): MAE 1.75° and 3.5 load
+units held out, and a training row recommends back to itself. `r2_angle` came
+out **−0.58 on that same run** — with 11 angle levels the holdout is 2 levels,
+and R² against the mean of two adjacent levels is degenerate. Read MAE on a
+grid this small. Verified with `tests/library` plus the import, matrix,
+model, recommend, worker and tuning files; **not** run:
+`tests/test_training_studio*.py`, the widget tests, and the full suite. Version 0.3.0 (minor, for the `recommend` break). Not done: the
+app's target form and table for other widths.
+
 ## What AutoFork Is
 
 **Analysis and recommendation** for a front-fork durability test bench. The
@@ -1057,5 +1124,5 @@ of it.
 - **`run_meta.json`**: `run_id, created_at, envelope, target, seed, matrix_rows, model_tier,
   trained, metrics, recommendation, attempts`. `attempts` is the Studio's per-run training
   history; the chosen attempt also fills `metrics` and `model_tier`, so older runs stay readable.
-- **Recommendation**: `angle, load` (snapped), `raw_angle, raw_load` (pre-snap), `in_envelope`.
+- **Recommendation**: `angle, load` (snapped in the desktop app; the regression rounded to a whole number in the library unless `snap=True`), `raw_angle, raw_load` (the prediction), `in_envelope`.
 - Envelope snap tie-break: on an exact tie between two increments, snap **down** (toward min).

@@ -8,8 +8,9 @@
 **AutoFork** is a Python library for front-fork durability test benches, built
 on scikit-learn and distributed under the Apache 2.0 license.
 
-It learns the inverse mapping of a bench: from the ten strain-gauge readings
-you want to reach, to the angle and load that produce them. The default model
+It learns the inverse mapping of a bench: from the strain-gauge readings you
+want to reach, to the angle and load that produce them. It reads bench exports
+as they are — any number of gauges, a cycle maximum and minimum per gauge. The default model
 is a principal component regression (PCR); a hybrid neural network and a
 desktop app are available as optional extras.
 
@@ -57,7 +58,8 @@ message names the extra to install.
 ```python
 import autofork
 
-matrix = autofork.load_matrix("bench.csv")    # columns: angle, load, SG1..SG10
+# Columns: angle, load, then SG1..SG10 or one per gauge reading (la1_max, la1_min, ...).
+matrix = autofork.load_matrix("bench.csv")
 result = autofork.train(matrix)
 assert result.verdict.beats_baseline, result.message   # else do not use it
 
@@ -65,11 +67,14 @@ envelope = autofork.Envelope(
     angle_min=0.0, angle_max=60.0, angle_inc=5.0,    # degrees
     load_min=0.0, load_max=10.0, load_inc=2.0,       # kN
 )
-# The strain to reach, SG1..SG10, in microstrain.
+# The strain to reach, in microstrain: one value per column in matrix.features,
+# as a list in that order or as a {column: value} mapping.
 target = [120.0, 135.0, 150.0, 165.0, 180.0, 195.0, 210.0, 225.0, 240.0, 255.0]
 
 rec = autofork.recommend(result.model, target, envelope)
-print(rec.angle, rec.load, rec.in_envelope)
+print(rec.angle, rec.load)          # the model's answer, rounded to whole numbers
+print(rec.raw_angle, rec.raw_load)  # the same answer, unrounded
+print(rec.in_envelope, rec.out_of_range)   # check both before acting on it
 ```
 
 The documentation has the full

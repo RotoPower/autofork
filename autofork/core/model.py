@@ -16,7 +16,7 @@ import pandas as pd
 from sklearn.model_selection import train_test_split
 
 from autofork.core.hyperparams import HYBRID_TIER
-from autofork.core.matrix import SG_COLUMNS
+from autofork.core.matrix import feature_columns
 from autofork.core.model_pcr import PCR_TIER, PCRRegressor
 from autofork.core.training import EpochCallback
 
@@ -34,7 +34,8 @@ MIN_TEST_LEVELS = 2
 
 
 def split_matrix(df: pd.DataFrame, test_size: float = 0.2, seed: int = 0):
-    """Return X_train, X_test, y_train, y_test. X = SG1..SG10, y = [angle, load].
+    """Return X_train, X_test, y_train, y_test. X = the strain columns the
+    matrix carries (SG1..SG10, or a bench export's own), y = [angle, load].
 
     Whole angle levels are held out together rather than rows drawn at random.
     On a factorial grid a random split leaves a held-out point's immediate
@@ -45,7 +46,7 @@ def split_matrix(df: pd.DataFrame, test_size: float = 0.2, seed: int = 0):
     grouping by load leaves y_load constant in the test set and its R2
     degenerate. Grouping by angle keeps every load level on both sides.
     """
-    X = df[SG_COLUMNS].to_numpy(dtype=float)
+    X = df[feature_columns(df)].to_numpy(dtype=float)
     y = df[["angle", "load"]].to_numpy(dtype=float)
     levels = np.unique(y[:, 0])
 
